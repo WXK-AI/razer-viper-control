@@ -1,0 +1,17 @@
+[package]
+name = "razer-gpui-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+razer-core = { path = "../razer-core" }
+razer-hid-macos = { path = "../razer-hid-macos" }
+gpui-kit.workspace = true
+gpui-tray = { version = "0.3.0", default-features = false, features = ["gpui-kit"] }
+serde.workspace = true
+serde_json.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+gpui-kit = { version = "0.13.0", default-features = false, features = ["gpui-pre", "component", "assets", "x11", "test-support"] }

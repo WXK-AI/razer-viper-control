@@ -6,3 +6,7 @@ DerivedData/
 xcuserdata/
 .DS_Store
 .tools/
+/target/
+target/
+*.profraw
+Cargo.lock.tmp
