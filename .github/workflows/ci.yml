@@ -1,42 +1,41 @@
-name: CI
+name: CI (Rust CPUI)
 
 on:
   push:
-    branches: [main]
+    branches: [arch/rust-cpui]
   pull_request:
-
-env:
-  XCODEGEN_VERSION: "2.45.4"
 
 permissions:
   contents: read
 
 jobs:
-  scripts:
-    runs-on: macos-15
+  linux-test:
+    runs-on: ubuntu-24.04
     steps:
-      - name: Checkout
-        # Pin to major v4 tag commit so Dependabot can still propose updates.
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c8af683
         with:
           persist-credentials: false
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y pkg-config libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libxcb-shape0-dev libxcb-xfixes0-dev
+      - run: cargo test --workspace
+      - run: cargo build --release --workspace
+      - run: ./target/release/razer-probe bench --json
+      - run: ./target/release/razer-cpui-app --bench-offscreen --json
 
-      - name: Install ShellCheck
-        run: brew install shellcheck
-
-      - name: Verify release contract
-        env:
-          VERIFY_RELEASE_ARTIFACTS: "0"
-        run: bash scripts/verify-release-contract.sh
-
-  tests:
+  macos-package:
     runs-on: macos-15
     steps:
-      - name: Checkout
-        # Pin to major v4 tag commit so Dependabot can still propose updates.
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c8af683
         with:
           persist-credentials: false
-
-      - name: Swift tests
-        run: swift test --disable-sandbox
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - run: cargo test --workspace
+      - run: bash scripts/install-mac.sh --output-dir dist
+      - run: ditto -c -k --sequesterRsrc --keepParent dist/RazerViperControl-CPUI.app dist/RazerViperControl-CPUI-macos.zip
+      - uses: actions/upload-artifact@ea165f8d65b6e75b57510d77d8b4a1baecfa1050
+        with:
+          name: RazerViperControl-CPUI-macos
+          path: dist/RazerViperControl-CPUI-macos.zip
+          retention-days: 7

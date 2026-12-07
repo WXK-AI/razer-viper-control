@@ -1,0 +1,9 @@
+[package]
+name = "razer-hid-macos"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+razer-core = { path = "../razer-core" }
+thiserror.workspace = true
