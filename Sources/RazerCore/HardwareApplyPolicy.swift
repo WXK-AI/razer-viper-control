@@ -11,12 +11,14 @@ public enum HardwareApplyReason: String, Equatable, Sendable {
 /// Hardware-relevant subset of a profile used to detect whether an HID apply is needed.
 public struct HardwareProfileSettings: Equatable, Sendable {
     public let dpiStages: [Int]
+    public let dpiStagesY: [Int]
     public let activeStage: Int
     public let pollingRateHz: Int
     public let wheel: HardwareWheelSettings
 
     public init(profile: MouseProfile) {
         dpiStages = profile.dpiStages
+        dpiStagesY = profile.resolvedDPIStagesY
         activeStage = profile.activeStage
         pollingRateHz = profile.pollingRateHz
         wheel = profile.wheelSettings.hardware
@@ -31,6 +33,41 @@ public enum HardwarePendingDetector {
     ) -> Bool {
         guard let profile, let lastApplied else { return false }
         return HardwareProfileSettings(profile: profile) != lastApplied
+    }
+
+    public static func pendingFields(
+        profile: MouseProfile?,
+        lastApplied: HardwareProfileSettings?
+    ) -> [HardwareApplyField] {
+        guard let profile, let lastApplied else { return [] }
+        var fields: [HardwareApplyField] = []
+        if profile.dpiStages != lastApplied.dpiStages
+            || profile.resolvedDPIStagesY != lastApplied.dpiStagesY
+            || profile.activeStage != lastApplied.activeStage {
+            fields.append(.dpiStages)
+        }
+        let lastActiveX = lastApplied.dpiStages.isEmpty
+            ? DeviceDescriptor.minDPI
+            : lastApplied.dpiStages[min(max(lastApplied.activeStage - 1, 0), lastApplied.dpiStages.count - 1)]
+        let lastActiveY = lastApplied.dpiStagesY.isEmpty
+            ? DeviceDescriptor.minDPI
+            : lastApplied.dpiStagesY[min(max(lastApplied.activeStage - 1, 0), lastApplied.dpiStagesY.count - 1)]
+        if profile.activeDPI != lastActiveX || profile.activeDPIY != lastActiveY {
+            fields.append(.dpi)
+        }
+        if profile.pollingRateHz != lastApplied.pollingRateHz {
+            fields.append(.pollingRate)
+        }
+        if profile.wheelSettings.hardware.scrollMode != lastApplied.wheel.scrollMode {
+            fields.append(.scrollMode)
+        }
+        if profile.wheelSettings.hardware.accelerationEnabled != lastApplied.wheel.accelerationEnabled {
+            fields.append(.acceleration)
+        }
+        if profile.wheelSettings.hardware.smartReelEnabled != lastApplied.wheel.smartReelEnabled {
+            fields.append(.smartReel)
+        }
+        return fields
     }
 }
 

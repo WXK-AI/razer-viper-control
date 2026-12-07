@@ -7,6 +7,9 @@ public enum ProfileSafetyLimits {
     public static let maximumProfileNameUTF8Bytes = 256
     public static let maximumURLUTF8Bytes = 2_048
     public static let maximumAppPathUTF8Bytes = 4_096
+    public static let maximumAssociatedAppsPerProfile = 32
+    public static let maximumBundleIDUTF8Bytes = 256
+    public static let maximumMetadataUTF8Bytes = 64
     public static let allowedShortcutModifierMask: UInt64 = 0x001E_0000
     public static let maximumVirtualKeyCode: UInt16 = 127
 }
@@ -27,6 +30,9 @@ public enum ProfileSafetyValidationError: Error, LocalizedError, Equatable {
     case urlTooLong(actual: Int)
     case invalidAppPath
     case appPathTooLong(actual: Int)
+    case tooManyAssociatedApps(actual: Int)
+    case invalidBundleID(String)
+    case bundleIDTooLong(actual: Int)
     case supportDirectorySymlink
     case supportDirectoryNotDirectory
     case supportDirectoryWrongOwner(expected: UInt32, actual: UInt32)
@@ -64,6 +70,12 @@ public enum ProfileSafetyValidationError: Error, LocalizedError, Equatable {
             return "Profile application path must be a standardized absolute application bundle (.app)."
         case let .appPathTooLong(actual):
             return "Profile application path is \(actual) UTF-8 bytes; maximum is \(ProfileSafetyLimits.maximumAppPathUTF8Bytes)."
+        case let .tooManyAssociatedApps(actual):
+            return "Profile has \(actual) associated apps; maximum is \(ProfileSafetyLimits.maximumAssociatedAppsPerProfile)."
+        case let .invalidBundleID(bundleID):
+            return "Invalid application bundle identifier: \(bundleID)"
+        case let .bundleIDTooLong(actual):
+            return "Bundle identifier is \(actual) UTF-8 bytes; maximum is \(ProfileSafetyLimits.maximumBundleIDUTF8Bytes)."
         case .supportDirectorySymlink:
             return "Profile support directory must not be a symbolic link."
         case .supportDirectoryNotDirectory:
@@ -435,11 +447,33 @@ public enum ProfileSafetyValidator {
             profile.name = trimmedName
 
             do {
-                _ = try ProfileValidator.validateStages(profile.dpiStages, activeStage: profile.activeStage)
+                if let stagesY = profile.dpiStagesY {
+                    _ = try ProfileValidator.validateStagesXY(
+                        stagesX: profile.dpiStages,
+                        stagesY: stagesY,
+                        activeStage: profile.activeStage
+                    )
+                } else {
+                    _ = try ProfileValidator.validateStages(profile.dpiStages, activeStage: profile.activeStage)
+                }
                 try ProfileValidator.validatePollingRate(profile.pollingRateHz)
                 try ProfileValidator.validateWheelSpeedMultiplier(profile.wheelSettings.software.verticalSpeedMultiplier)
             } catch let error as RazerValidationError {
                 throw ProfileSafetyValidationError.invalidHardware(error)
+            }
+
+            profile.associatedAppBundleIDs = try validateAndDeduplicateBundleIDs(profile.associatedAppBundleIDs)
+            if let icon = profile.iconName {
+                let bytes = icon.lengthOfBytes(using: .utf8)
+                if bytes > ProfileSafetyLimits.maximumMetadataUTF8Bytes || ProfileIcon(rawValue: icon) == nil {
+                    profile.iconName = nil
+                }
+            }
+            if let accent = profile.accentColorName {
+                let bytes = accent.lengthOfBytes(using: .utf8)
+                if bytes > ProfileSafetyLimits.maximumMetadataUTF8Bytes || ProfileAccentColor(rawValue: accent) == nil {
+                    profile.accentColorName = nil
+                }
             }
 
             try validateActions(in: &profile.buttonMappings, fileManager: fileManager, warnings: &warnings)
@@ -457,6 +491,46 @@ public enum ProfileSafetyValidator {
         }
         repaired.selectedProfileID = firstID
         return (repaired, warnings)
+    }
+
+    private static func validateAndDeduplicateBundleIDs(_ rawIDs: [String]) throws -> [String] {
+        guard rawIDs.count <= ProfileSafetyLimits.maximumAssociatedAppsPerProfile else {
+            throw ProfileSafetyValidationError.tooManyAssociatedApps(actual: rawIDs.count)
+        }
+        var seen = Set<String>()
+        var result: [String] = []
+        for raw in rawIDs {
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else {
+                throw ProfileSafetyValidationError.invalidBundleID(raw)
+            }
+            let bytes = trimmed.lengthOfBytes(using: .utf8)
+            guard bytes <= ProfileSafetyLimits.maximumBundleIDUTF8Bytes else {
+                throw ProfileSafetyValidationError.bundleIDTooLong(actual: bytes)
+            }
+            guard isValidBundleIDFormat(trimmed) else {
+                throw ProfileSafetyValidationError.invalidBundleID(trimmed)
+            }
+            let key = trimmed.lowercased()
+            if seen.insert(key).inserted {
+                result.append(trimmed)
+            }
+        }
+        return result
+    }
+
+    private static func isValidBundleIDFormat(_ bundleID: String) -> Bool {
+        var hasAlnum = false
+        for scalar in bundleID.unicodeScalars {
+            let value = scalar.value
+            let isAlnum = (value >= 0x30 && value <= 0x39)
+                || (value >= 0x41 && value <= 0x5A)
+                || (value >= 0x61 && value <= 0x7A)
+            let isPunct = value == 0x2E || value == 0x2D || value == 0x5F
+            guard isAlnum || isPunct else { return false }
+            if isAlnum { hasAlnum = true }
+        }
+        return hasAlnum
     }
 
     private static func validateActions(

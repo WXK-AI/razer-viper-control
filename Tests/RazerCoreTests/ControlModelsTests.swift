@@ -188,4 +188,40 @@ final class ControlModelsTests: XCTestCase {
         XCTAssertTrue(RemapperPausePolicy.uiPaused(afterResumeSucceeded: false))
         XCTAssertFalse(RemapperPausePolicy.uiPaused(afterResumeSucceeded: true))
     }
+
+    func testExpandedKeyCodeNamesCoverDigitsArrowsFunctionKeysAndY() {
+        XCTAssertEqual(KeyCodeNames.name(for: 16), "Y")
+        XCTAssertEqual(KeyCodeNames.name(for: 18), "1")
+        XCTAssertEqual(KeyCodeNames.name(for: 29), "0")
+        XCTAssertEqual(KeyCodeNames.name(for: 33), "[")
+        XCTAssertEqual(KeyCodeNames.name(for: 30), "]")
+        XCTAssertEqual(KeyCodeNames.name(for: 123), "←")
+        XCTAssertEqual(KeyCodeNames.name(for: 124), "→")
+        XCTAssertEqual(KeyCodeNames.name(for: 125), "↓")
+        XCTAssertEqual(KeyCodeNames.name(for: 126), "↑")
+        XCTAssertEqual(KeyCodeNames.name(for: 122), "F1")
+        XCTAssertEqual(KeyCodeNames.name(for: 111), "F12")
+        XCTAssertEqual(KeyCodeNames.name(for: 82), "Num 0")
+    }
+
+    func testAllShortcutPresetsAndProfilePresetsPassSafetyValidator() throws {
+        XCTAssertFalse(ShortcutPreset.macOSPresets.isEmpty)
+        for preset in ShortcutPreset.macOSPresets {
+            let profile = MouseProfile(
+                name: preset.title,
+                dpiStages: [800],
+                activeStage: 1,
+                pollingRateHz: 1000,
+                buttonMappings: [.sideButton1: .keyboardShortcut(preset.shortcut)]
+            )
+            XCTAssertNoThrow(try ProfileSafetyValidator.validateAndRepair(ProfileBundle(profiles: [profile])))
+        }
+
+        XCTAssertFalse(ProfilePreset.all.isEmpty)
+        for profilePreset in ProfilePreset.all {
+            let profile = profilePreset.makeProfile()
+            XCTAssertFalse(profile.remapperEnabled)
+            XCTAssertNoThrow(try ProfileSafetyValidator.validateAndRepair(ProfileBundle(profiles: [profile])))
+        }
+    }
 }

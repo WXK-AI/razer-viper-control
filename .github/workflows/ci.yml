@@ -7,6 +7,8 @@ on:
 
 env:
   XCODEGEN_VERSION: "2.45.4"
+  # SHA-256 of https://github.com/yonaskolb/XcodeGen/releases/download/2.45.4/xcodegen.zip
+  XCODEGEN_SHA256: "090ec29491aad50aec10631bf6e62253fed733c50f3aab0f5ffc86bc170bdbef"
 
 permissions:
   contents: read
@@ -40,3 +42,28 @@ jobs:
 
       - name: Swift tests
         run: swift test --disable-sandbox
+
+  build-app:
+    runs-on: macos-15
+    steps:
+      - name: Checkout
+        # Pin to major v4 tag commit so Dependabot can still propose updates.
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install pinned XcodeGen
+        run: |
+          set -euo pipefail
+          WORK_DIR="$(mktemp -d)"
+          curl -fsSL "https://github.com/yonaskolb/XcodeGen/releases/download/${XCODEGEN_VERSION}/xcodegen.zip" -o "${WORK_DIR}/xcodegen.zip"
+          echo "${XCODEGEN_SHA256}  ${WORK_DIR}/xcodegen.zip" | shasum -a 256 -c -
+          unzip -qo "${WORK_DIR}/xcodegen.zip" -d "${WORK_DIR}"
+          echo "${WORK_DIR}/xcodegen/bin" >> "$GITHUB_PATH"
+          "${WORK_DIR}/xcodegen/bin/xcodegen" --version
+
+      - name: Generate Xcode project
+        run: bash scripts/generate-xcodeproj.sh
+
+      - name: Build RazerMenuBarApp
+        run: xcodebuild -scheme RazerMenuBarApp -configuration Debug -derivedDataPath build/ReviewDerivedData build

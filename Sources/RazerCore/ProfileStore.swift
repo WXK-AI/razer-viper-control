@@ -3,19 +3,24 @@ import Foundation
 
 public struct MouseProfile: Codable, Identifiable, Equatable, Sendable {
     private enum CodingKeys: String, CodingKey {
-        case id, name, dpiStages, activeStage, pollingRateHz, autoReapplyEnabled
+        case id, name, dpiStages, dpiStagesY, activeStage, pollingRateHz, autoReapplyEnabled
         case buttonMappings, wheelSettings, remapperEnabled
+        case associatedAppBundleIDs, iconName, accentColorName
     }
 
     public var id: UUID
     public var name: String
     public var dpiStages: [Int]
+    public var dpiStagesY: [Int]?
     public var activeStage: Int
     public var pollingRateHz: Int
     public var autoReapplyEnabled: Bool
     public var buttonMappings: [PhysicalControl: ButtonAction]
     public var wheelSettings: WheelSettings
     public var remapperEnabled: Bool
+    public var associatedAppBundleIDs: [String]
+    public var iconName: String?
+    public var accentColorName: String?
 
     public init(
         id: UUID = UUID(),
@@ -26,17 +31,25 @@ public struct MouseProfile: Codable, Identifiable, Equatable, Sendable {
         autoReapplyEnabled: Bool = true,
         buttonMappings: [PhysicalControl: ButtonAction] = PhysicalControl.defaultButtonMappings(),
         wheelSettings: WheelSettings = .default,
-        remapperEnabled: Bool = false
+        remapperEnabled: Bool = false,
+        dpiStagesY: [Int]? = nil,
+        associatedAppBundleIDs: [String] = [],
+        iconName: String? = nil,
+        accentColorName: String? = nil
     ) {
         self.id = id
         self.name = name
         self.dpiStages = dpiStages
+        self.dpiStagesY = dpiStagesY
         self.activeStage = activeStage
         self.pollingRateHz = pollingRateHz
         self.autoReapplyEnabled = autoReapplyEnabled
         self.buttonMappings = buttonMappings
         self.wheelSettings = wheelSettings
         self.remapperEnabled = remapperEnabled
+        self.associatedAppBundleIDs = associatedAppBundleIDs
+        self.iconName = iconName
+        self.accentColorName = accentColorName
     }
 
     public init(from decoder: Decoder) throws {
@@ -44,6 +57,7 @@ public struct MouseProfile: Codable, Identifiable, Equatable, Sendable {
         id = try container.decode(UUID.self, forKey: .id)
         name = try container.decode(String.self, forKey: .name)
         dpiStages = try container.decode([Int].self, forKey: .dpiStages)
+        dpiStagesY = try container.decodeIfPresent([Int].self, forKey: .dpiStagesY)
         activeStage = try container.decode(Int.self, forKey: .activeStage)
         pollingRateHz = try container.decode(Int.self, forKey: .pollingRateHz)
         autoReapplyEnabled = try container.decodeIfPresent(Bool.self, forKey: .autoReapplyEnabled) ?? true
@@ -51,6 +65,9 @@ public struct MouseProfile: Codable, Identifiable, Equatable, Sendable {
             ?? PhysicalControl.defaultButtonMappings()
         wheelSettings = try container.decodeIfPresent(WheelSettings.self, forKey: .wheelSettings) ?? .default
         remapperEnabled = try container.decodeIfPresent(Bool.self, forKey: .remapperEnabled) ?? false
+        associatedAppBundleIDs = try container.decodeIfPresent([String].self, forKey: .associatedAppBundleIDs) ?? []
+        iconName = try container.decodeIfPresent(String.self, forKey: .iconName)
+        accentColorName = try container.decodeIfPresent(String.self, forKey: .accentColorName)
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -58,18 +75,58 @@ public struct MouseProfile: Codable, Identifiable, Equatable, Sendable {
         try container.encode(id, forKey: .id)
         try container.encode(name, forKey: .name)
         try container.encode(dpiStages, forKey: .dpiStages)
+        try container.encodeIfPresent(dpiStagesY, forKey: .dpiStagesY)
         try container.encode(activeStage, forKey: .activeStage)
         try container.encode(pollingRateHz, forKey: .pollingRateHz)
         try container.encode(autoReapplyEnabled, forKey: .autoReapplyEnabled)
         try container.encode(buttonMappings, forKey: .buttonMappings)
         try container.encode(wheelSettings, forKey: .wheelSettings)
         try container.encode(remapperEnabled, forKey: .remapperEnabled)
+        if !associatedAppBundleIDs.isEmpty {
+            try container.encode(associatedAppBundleIDs, forKey: .associatedAppBundleIDs)
+        }
+        try container.encodeIfPresent(iconName, forKey: .iconName)
+        try container.encodeIfPresent(accentColorName, forKey: .accentColorName)
     }
 
     public var activeDPI: Int {
         guard !dpiStages.isEmpty else { return DeviceDescriptor.minDPI }
         let index = min(max(activeStage - 1, 0), dpiStages.count - 1)
         return dpiStages[index]
+    }
+
+    public var resolvedDPIStagesY: [Int] {
+        if let dpiStagesY, dpiStagesY.count == dpiStages.count {
+            return dpiStagesY
+        }
+        return dpiStages
+    }
+
+    public var activeDPIY: Int {
+        let yStages = resolvedDPIStagesY
+        guard !yStages.isEmpty else { return DeviceDescriptor.minDPI }
+        let index = min(max(activeStage - 1, 0), yStages.count - 1)
+        return yStages[index]
+    }
+
+    public var hasIndependentXYDPI: Bool {
+        dpiStagesY != nil && resolvedDPIStagesY != dpiStages
+    }
+
+    public var resolvedIconName: String {
+        iconName ?? ProfileIcon.mouse.rawValue
+    }
+
+    public var resolvedAccentColor: ProfileAccentColor {
+        accentColorName.flatMap(ProfileAccentColor.init(rawValue:)) ?? .emerald
+    }
+
+    public func duplicated(named newName: String) -> MouseProfile {
+        var copy = self
+        copy.id = UUID()
+        copy.name = newName
+        copy.associatedAppBundleIDs = []
+        return copy
     }
 
     public mutating func resetControlsToDefaults() {

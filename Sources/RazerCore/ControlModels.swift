@@ -113,9 +113,10 @@ public struct KeyboardShortcut: Codable, Equatable, Sendable, Hashable {
     }
 }
 
-private enum KeyCodeNames {
-    static func name(for keyCode: UInt16) -> String {
+public enum KeyCodeNames {
+    public static func name(for keyCode: UInt16) -> String {
         switch keyCode {
+        // Letters (US ANSI)
         case 0: return "A"
         case 1: return "S"
         case 2: return "D"
@@ -131,22 +132,199 @@ private enum KeyCodeNames {
         case 13: return "W"
         case 14: return "E"
         case 15: return "R"
+        case 16: return "Y"
         case 17: return "T"
         case 31: return "O"
         case 32: return "U"
         case 34: return "I"
         case 35: return "P"
-        case 36: return "Return"
         case 37: return "L"
         case 38: return "J"
         case 40: return "K"
         case 45: return "N"
         case 46: return "M"
+
+        // Digits
+        case 18: return "1"
+        case 19: return "2"
+        case 20: return "3"
+        case 21: return "4"
+        case 23: return "5"
+        case 22: return "6"
+        case 26: return "7"
+        case 28: return "8"
+        case 25: return "9"
+        case 29: return "0"
+
+        // Punctuation & symbols
+        case 24: return "="
+        case 27: return "-"
+        case 30: return "]"
+        case 33: return "["
+        case 39: return "'"
+        case 41: return ";"
+        case 42: return "\\"
+        case 43: return ","
+        case 44: return "/"
+        case 47: return "."
+        case 50: return "`"
+
+        // Navigation & editing
+        case 36: return "Return"
         case 48: return "Tab"
         case 49: return "Space"
         case 51: return "Delete"
         case 53: return "Escape"
+        case 115: return "Home"
+        case 116: return "Page Up"
+        case 117: return "Forward Delete"
+        case 119: return "End"
+        case 121: return "Page Down"
+        case 123: return "←"
+        case 124: return "→"
+        case 125: return "↓"
+        case 126: return "↑"
+
+        // Function keys
+        case 122: return "F1"
+        case 120: return "F2"
+        case 99: return "F3"
+        case 118: return "F4"
+        case 96: return "F5"
+        case 97: return "F6"
+        case 98: return "F7"
+        case 100: return "F8"
+        case 101: return "F9"
+        case 109: return "F10"
+        case 103: return "F11"
+        case 111: return "F12"
+        case 105: return "F13"
+        case 107: return "F14"
+        case 113: return "F15"
+        case 106: return "F16"
+        case 64: return "F17"
+        case 79: return "F18"
+        case 80: return "F19"
+        case 90: return "F20"
+
+        // Numpad
+        case 65: return "Num ."
+        case 67: return "Num *"
+        case 69: return "Num +"
+        case 71: return "Num Clear"
+        case 75: return "Num /"
+        case 76: return "Num Enter"
+        case 78: return "Num -"
+        case 81: return "Num ="
+        case 82: return "Num 0"
+        case 83: return "Num 1"
+        case 84: return "Num 2"
+        case 85: return "Num 3"
+        case 86: return "Num 4"
+        case 87: return "Num 5"
+        case 88: return "Num 6"
+        case 89: return "Num 7"
+        case 91: return "Num 8"
+        case 92: return "Num 9"
+
         default: return "Key \(keyCode)"
+        }
+    }
+}
+
+public struct ShortcutPreset: Identifiable, Equatable, Sendable {
+    public let id: String
+    public let title: String
+    public let category: String
+    public let shortcut: KeyboardShortcut
+
+    public init(id: String, title: String, category: String, shortcut: KeyboardShortcut) {
+        self.id = id
+        self.title = title
+        self.category = category
+        self.shortcut = shortcut
+    }
+
+    private static let cmd: UInt64 = 0x0010_0000
+    private static let ctrl: UInt64 = 0x0004_0000
+    private static let shift: UInt64 = 0x0002_0000
+
+    public static let macOSPresets: [ShortcutPreset] = [
+        ShortcutPreset(id: "back", title: "Back", category: "Browser & Finder", shortcut: KeyboardShortcut(keyCode: 33, modifierFlags: cmd)),
+        ShortcutPreset(id: "forward", title: "Forward", category: "Browser & Finder", shortcut: KeyboardShortcut(keyCode: 30, modifierFlags: cmd)),
+        ShortcutPreset(id: "copy", title: "Copy", category: "Editing", shortcut: KeyboardShortcut(keyCode: 8, modifierFlags: cmd)),
+        ShortcutPreset(id: "paste", title: "Paste", category: "Editing", shortcut: KeyboardShortcut(keyCode: 9, modifierFlags: cmd)),
+        ShortcutPreset(id: "undo", title: "Undo", category: "Editing", shortcut: KeyboardShortcut(keyCode: 6, modifierFlags: cmd)),
+        ShortcutPreset(id: "redo", title: "Redo", category: "Editing", shortcut: KeyboardShortcut(keyCode: 6, modifierFlags: shift | cmd)),
+        ShortcutPreset(id: "closeTab", title: "Close Tab", category: "Browser & Finder", shortcut: KeyboardShortcut(keyCode: 13, modifierFlags: cmd)),
+        ShortcutPreset(id: "newTab", title: "New Tab", category: "Browser & Finder", shortcut: KeyboardShortcut(keyCode: 17, modifierFlags: cmd)),
+        ShortcutPreset(id: "missionControl", title: "Mission Control", category: "Window & Spaces", shortcut: KeyboardShortcut(keyCode: 126, modifierFlags: ctrl)),
+        ShortcutPreset(id: "appExpose", title: "App Exposé", category: "Window & Spaces", shortcut: KeyboardShortcut(keyCode: 125, modifierFlags: ctrl)),
+        ShortcutPreset(id: "spaceLeft", title: "Space Left", category: "Window & Spaces", shortcut: KeyboardShortcut(keyCode: 123, modifierFlags: ctrl)),
+        ShortcutPreset(id: "spaceRight", title: "Space Right", category: "Window & Spaces", shortcut: KeyboardShortcut(keyCode: 124, modifierFlags: ctrl)),
+        ShortcutPreset(id: "spotlight", title: "Spotlight", category: "System", shortcut: KeyboardShortcut(keyCode: 49, modifierFlags: cmd)),
+        ShortcutPreset(id: "screenshot", title: "Screenshot", category: "System", shortcut: KeyboardShortcut(keyCode: 21, modifierFlags: shift | cmd))
+    ]
+}
+
+public enum ProfileAccentColor: String, Codable, CaseIterable, Sendable, Identifiable {
+    case emerald
+    case blue
+    case indigo
+    case purple
+    case pink
+    case orange
+    case amber
+    case teal
+    case graphite
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .emerald: return "Razer Emerald"
+        case .blue: return "Blue"
+        case .indigo: return "Indigo"
+        case .purple: return "Purple"
+        case .pink: return "Pink"
+        case .orange: return "Orange"
+        case .amber: return "Amber"
+        case .teal: return "Teal"
+        case .graphite: return "Graphite"
+        }
+    }
+}
+
+public enum ProfileIcon: String, Codable, CaseIterable, Sendable, Identifiable {
+    case mouse = "computermouse.fill"
+    case gamecontroller = "gamecontroller.fill"
+    case scope = "scope"
+    case bolt = "bolt.fill"
+    case desktop = "desktopcomputer"
+    case hammer = "hammer.fill"
+    case paintbrush = "paintbrush.fill"
+    case sparkles = "sparkles"
+    case battery = "battery.100"
+    case waveform = "waveform.path.ecg"
+    case keyboard = "keyboard"
+    case globe = "globe"
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .mouse: return "Mouse"
+        case .gamecontroller: return "Gaming"
+        case .scope: return "Precision"
+        case .bolt: return "Performance"
+        case .desktop: return "Desktop"
+        case .hammer: return "Developer"
+        case .paintbrush: return "Creative"
+        case .sparkles: return "Custom"
+        case .battery: return "Battery Saver"
+        case .waveform: return "Telemetry"
+        case .keyboard: return "Shortcuts"
+        case .globe: return "Browser"
         }
     }
 }

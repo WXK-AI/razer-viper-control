@@ -10,6 +10,7 @@ final class AppModel: ObservableObject {
     @Published var isCharging = false
     @Published var profileName = "—"
     @Published var activeDPI = 0
+    @Published var activeDPIY = 0
     @Published var pollingRateHz: Int?
     @Published var statusMessage = "Waiting for mouse…"
     @Published var warningMessage: String?
@@ -22,6 +23,30 @@ final class AppModel: ObservableObject {
     @Published var pendingQuitAfterSaveFailure = false
     @Published var confirmDiscardCorruptFile = false
     @Published var mappingWarning: String?
+
+    @Published var batteryHistory: [BatterySample] = []
+    @Published var estimatedBatteryDrainPerHour: Double?
+    @Published var lastHardwareApplyDate: Date?
+    @Published var autoSwitchedAppName: String?
+    @Published var currentPollInterval: TimeInterval = AdaptivePollPolicy.activeIntervalSeconds
+
+    @Published var menuBarDisplayMode: MenuBarDisplayMode {
+        didSet { savePreferencesIfInitialized() }
+    }
+    @Published var hudEnabled: Bool {
+        didSet { savePreferencesIfInitialized() }
+    }
+    @Published var autoSwitchByApp: Bool {
+        didSet {
+            if !autoSwitchByApp {
+                autoSwitchedAppName = nil
+            }
+            savePreferencesIfInitialized()
+        }
+    }
+    @Published var showDeveloperDiagnostics: Bool {
+        didSet { savePreferencesIfInitialized() }
+    }
 
     var writesBlockedForCorruptSource: Bool {
         profileStore.writesBlockedForCorruptSource
@@ -90,11 +115,31 @@ final class AppModel: ObservableObject {
         )
     }
 
+    var menuBarLabelText: String? {
+        MenuBarStatusFormatter.labelText(
+            mode: menuBarDisplayMode,
+            status: menuStatus,
+            activeDPI: activeDPI,
+            profileName: profileName
+        )
+    }
+
     var hardwareChangesPending: Bool {
         HardwarePendingDetector.hasPendingChanges(
             profile: selectedProfile,
             lastApplied: lastAppliedHardwareSettings
         )
+    }
+
+    var pendingHardwareFields: [HardwareApplyField] {
+        HardwarePendingDetector.pendingFields(
+            profile: selectedProfile,
+            lastApplied: lastAppliedHardwareSettings
+        )
+    }
+
+    var removalMonitoringStatus: DeviceRemovalMonitoringStatus {
+        session.removalMonitoringStatus
     }
 
     typealias DelayedActionScheduler = (
@@ -106,8 +151,10 @@ final class AppModel: ObservableObject {
     private let profileStore: ProfileStore
     private let workspaceNotificationCenter: NotificationCenter
     private let scheduleDelayedAction: DelayedActionScheduler
+    private let userDefaults: UserDefaults
     private let remapper = InputRemapper()
     private let systemExtensionManager = SystemExtensionManager()
+    private let hudController = HUDOverlayController()
     private let hidQueue = DispatchQueue(label: "com.razermenubar.hid", qos: .utility)
     private let hardwareApplyGate = LatestHardwareApplyGate()
     private let deviceLifecycleGate = DeviceLifecycleGate()
@@ -122,6 +169,11 @@ final class AppModel: ObservableObject {
     private var deviceRefreshRequested = false
     private var workspaceObserverTokens: [NSObjectProtocol] = []
     private var autoApplyState = AutoApplyCoordinator.State()
+    private var batteryHistoryStore = BatteryHistoryStore()
+    private var appSwitchCoordinator = AppProfileSwitchCoordinator()
+    private var isPopoverVisible = false
+    private var isControlCenterVisible = false
+    private var isInitialized = false
     private var saveWorkItem: DispatchWorkItem?
     private let saveDebounceInterval: TimeInterval = 0.4
     /// Low-battery hysteresis latch (enter ≤15%, clear ≥20%).
@@ -148,12 +200,21 @@ final class AppModel: ObservableObject {
         scheduleDelayedAction: @escaping DelayedActionScheduler = { delay, action in
             let workItem = DispatchWorkItem(block: action)
             DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: workItem)
-        }
+        },
+        userDefaults: UserDefaults = .standard
     ) {
         self.profileStore = profileStore
         self.session = session
         self.workspaceNotificationCenter = workspaceNotificationCenter
         self.scheduleDelayedAction = scheduleDelayedAction
+        self.userDefaults = userDefaults
+
+        let prefs = AppPreferences.load(from: userDefaults)
+        self.menuBarDisplayMode = prefs.menuBarDisplayMode
+        self.hudEnabled = prefs.hudEnabled
+        self.autoSwitchByApp = prefs.autoSwitchByApp
+        self.showDeveloperDiagnostics = prefs.showDeveloperDiagnostics
+
         let outcome = profileStore.loadOutcome()
         bundle = outcome.bundle
 
@@ -204,8 +265,22 @@ final class AppModel: ObservableObject {
         refreshMappingWarning()
         reloadDraftFromSelectedProfile()
         refreshQuarantineList()
+        if let selectedID = bundle.selectedProfileID {
+            appSwitchCoordinator.recordManualSelection(profileID: selectedID)
+        }
+        isInitialized = true
         startMonitoring()
         syncRemapper()
+    }
+
+    private func savePreferencesIfInitialized() {
+        guard isInitialized else { return }
+        AppPreferences(
+            menuBarDisplayMode: menuBarDisplayMode,
+            hudEnabled: hudEnabled,
+            autoSwitchByApp: autoSwitchByApp,
+            showDeveloperDiagnostics: showDeveloperDiagnostics
+        ).save(to: userDefaults)
     }
 
     private func bindSystemExtensionManager() {
@@ -339,15 +414,59 @@ final class AppModel: ObservableObject {
         bundle.selectedProfile
     }
 
+    private var isUIVisible: Bool {
+        isPopoverVisible || isControlCenterVisible
+    }
+
+    private var hasPendingAutoApply: Bool {
+        AutoApplyCoordinator.shouldAttemptApply(
+            state: autoApplyState,
+            autoReapplyEnabled: selectedProfile?.autoReapplyEnabled ?? false,
+            hasProfile: selectedProfile != nil
+        )
+    }
+
+    func setPopoverVisible(_ visible: Bool) {
+        let wasVisible = isUIVisible
+        isPopoverVisible = visible
+        if !wasVisible && isUIVisible {
+            refreshDeviceState()
+        }
+        rescheduleMonitorTimerIfNeeded()
+    }
+
+    func setControlCenterVisible(_ visible: Bool) {
+        let wasVisible = isUIVisible
+        isControlCenterVisible = visible
+        if !wasVisible && isUIVisible {
+            refreshDeviceState()
+        }
+        rescheduleMonitorTimerIfNeeded()
+    }
+
     func startMonitoring() {
+        rescheduleMonitorTimerIfNeeded(force: true)
+        refreshDeviceState()
+        refreshPermissions()
+    }
+
+    private func rescheduleMonitorTimerIfNeeded(force: Bool = false) {
+        let desired = AdaptivePollPolicy.interval(
+            isConnected: isConnected,
+            isUIVisible: isUIVisible,
+            removalMonitoringStatus: session.removalMonitoringStatus,
+            hasPendingAutoApply: hasPendingAutoApply
+        )
+        guard force || monitorTimer == nil || abs(desired - currentPollInterval) > 0.01 else {
+            return
+        }
         monitorTimer?.invalidate()
-        monitorTimer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in
+        currentPollInterval = desired
+        monitorTimer = Timer.scheduledTimer(withTimeInterval: desired, repeats: true) { [weak self] _ in
             Task { @MainActor in
                 self?.refreshDeviceState()
             }
         }
-        refreshDeviceState()
-        refreshPermissions()
     }
 
     /// Session cache mutation is lock-protected in `DeviceSession`. All UI and
@@ -384,7 +503,43 @@ final class AppModel: ObservableObject {
                 self?.scheduleWakeRefresh()
             }
         }
-        workspaceObserverTokens = [willSleepToken, didWakeToken]
+        let didActivateToken = workspaceNotificationCenter.addObserver(
+            forName: NSWorkspace.didActivateApplicationNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] notification in
+            let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+            let bundleID = app?.bundleIdentifier
+            let localizedName = app?.localizedName
+            Task { @MainActor in
+                self?.handleActivatedApplication(bundleID: bundleID, localizedName: localizedName)
+            }
+        }
+        workspaceObserverTokens = [willSleepToken, didWakeToken, didActivateToken]
+    }
+
+    private func handleActivatedApplication(bundleID: String?, localizedName: String?) {
+        let ownBundleID = Bundle.main.bundleIdentifier ?? "com.razermenubar.RazerMenuBarApp"
+        let decision = appSwitchCoordinator.handleActivatedApp(
+            bundleID: bundleID,
+            appName: localizedName,
+            profiles: bundle.profiles,
+            currentSelectedProfileID: bundle.selectedProfileID,
+            autoSwitchEnabled: autoSwitchByApp,
+            ownBundleID: ownBundleID
+        )
+        guard case let .switchTo(profileID, triggerAppName, isAutoRevert) = decision,
+              let targetProfile = bundle.profiles.first(where: { $0.id == profileID }) else {
+            return
+        }
+        let appDisplay = isAutoRevert ? nil : triggerAppName
+        autoSwitchedAppName = appDisplay
+        performProfileSwitch(
+            to: targetProfile,
+            isManualSelection: false,
+            autoTriggerAppName: appDisplay,
+            presentHUD: true
+        )
     }
 
     private func handleCachedDeviceRemoval() {
@@ -392,6 +547,7 @@ final class AppModel: ObservableObject {
         deviceRefreshRequested = false
         applyDisconnectedState(commandError: nil)
         syncRemapper()
+        rescheduleMonitorTimerIfNeeded()
         // DeviceSession retires the matched client before this handler runs, but a
         // raced reconnect on hidQueue can re-cache; retire behind in-flight HID work.
         hidQueue.async { [session] in
@@ -406,6 +562,7 @@ final class AppModel: ObservableObject {
         deviceRefreshRequested = false
         applyDisconnectedState(commandError: nil)
         syncRemapper()
+        rescheduleMonitorTimerIfNeeded()
 
         // Queue retirement behind any in-flight HID operation. DeviceSession's
         // own lock also orders close before a later replacement open.
@@ -517,6 +674,7 @@ final class AppModel: ObservableObject {
             )
             if acceptsApplyResult && snapshot.profileAppliedSuccessfully {
                 hardwareVerificationWarning = nil
+                lastHardwareApplyDate = Date()
                 if let recorded = HardwareApplyBaseline.settingsToRecord(
                     result: .verified,
                     applied: snapshot.appliedHardwareSettings
@@ -536,7 +694,11 @@ final class AppModel: ObservableObject {
                 percent: state.batteryPercent,
                 wasLow: lowBatteryLatched
             )
+            batteryHistoryStore.record(percent: state.batteryPercent, isCharging: state.isCharging)
+            batteryHistory = batteryHistoryStore.samples
+            estimatedBatteryDrainPerHour = batteryHistoryStore.estimatedDrainPerHour
             activeDPI = state.dpiX
+            activeDPIY = state.dpiY
             pollingRateHz = state.pollingRateHz
             let monitoringWarning: String?
             let monitoringStatus: String
@@ -579,6 +741,7 @@ final class AppModel: ObservableObject {
             }
         }
         syncRemapper()
+        rescheduleMonitorTimerIfNeeded()
     }
 
     /// Adopts coordinator-owned auto-apply transitions when the apply generation is publishable.
@@ -633,6 +796,7 @@ final class AppModel: ObservableObject {
         }
         // Permission/conflict keep a banner; other errors clear unrelated stale warnings.
         warningMessage = MenuStatusModel.disconnectWarningMessage(for: commandError)
+        rescheduleMonitorTimerIfNeeded()
     }
 
     private func publishReconnectFeedback(_ feedback: MenuReconnectFeedback) {
@@ -709,6 +873,7 @@ final class AppModel: ObservableObject {
                         self.warningMessage = status.warningMessage
                         self.statusMessage = status.statusMessage
                         self.syncRemapper()
+                        self.rescheduleMonitorTimerIfNeeded()
                     }
                     return
                 }
@@ -719,7 +884,9 @@ final class AppModel: ObservableObject {
                         return
                     }
                     self.lastAppliedHardwareSettings = recorded
+                    self.lastHardwareApplyDate = Date()
                     self.activeDPI = profile.activeDPI
+                    self.activeDPIY = profile.activeDPIY
                     self.pollingRateHz = profile.pollingRateHz
                     let cleared = MenuStatusModel.deviceStatusAfterSuccessfulApply(
                         profileName: profile.name
@@ -730,6 +897,7 @@ final class AppModel: ObservableObject {
                     self.statusMessage = cleared.statusMessage
                     AutoApplyCoordinator.onApplySuccess(&self.autoApplyState)
                     self.syncRemapper()
+                    self.rescheduleMonitorTimerIfNeeded()
                 }
             } catch {
                 guard self.session.retainIfLifecycleCurrent(lifecycleGate, token: lifecycleToken) else {
@@ -770,12 +938,31 @@ final class AppModel: ObservableObject {
                         self.statusMessage = status.statusMessage
                     }
                     self.syncRemapper()
+                    self.rescheduleMonitorTimerIfNeeded()
                 }
             }
         }
     }
 
     func selectProfile(_ profile: MouseProfile) {
+        performProfileSwitch(
+            to: profile,
+            isManualSelection: true,
+            autoTriggerAppName: nil,
+            presentHUD: false
+        )
+    }
+
+    private func performProfileSwitch(
+        to profile: MouseProfile,
+        isManualSelection: Bool,
+        autoTriggerAppName: String?,
+        presentHUD: Bool
+    ) {
+        if isManualSelection {
+            appSwitchCoordinator.recordManualSelection(profileID: profile.id)
+            autoSwitchedAppName = nil
+        }
         if let currentID = selectedProfile?.id, let draft = profileDraft {
             draftsByProfileID[currentID] = draft
         }
@@ -784,13 +971,56 @@ final class AppModel: ObservableObject {
         // Required flush fails while the newly selected (or previous retained) draft is invalid.
         _ = flushPendingSave()
         refreshProfileSummary()
+        refreshMappingWarning()
         applySelectedProfile(reason: .profileSelection)
         syncRemapper()
+        if presentHUD {
+            showHUD(
+                .profile(
+                    name: profile.name,
+                    iconName: profile.resolvedIconName,
+                    accent: profile.resolvedAccentColor,
+                    dpiX: profile.activeDPI,
+                    pollingRateHz: profile.pollingRateHz,
+                    autoAppName: autoTriggerAppName
+                )
+            )
+        }
+    }
+
+    func setActiveDPIStage(_ stage: Int) {
+        guard var profile = selectedProfile else { return }
+        let clamped = min(max(stage, 1), max(profile.dpiStages.count, 1))
+        guard clamped != profile.activeStage else { return }
+        profile.activeStage = clamped
+        updateProfile(profile)
+        applySelectedProfile(reason: .dpiCycle)
+        showHUD(
+            .dpi(
+                stage: profile.activeStage,
+                stageCount: profile.dpiStages.count,
+                dpiX: profile.activeDPI,
+                dpiY: profile.activeDPIY,
+                stages: profile.dpiStages
+            )
+        )
+    }
+
+    func setPollingRate(_ hz: Int) {
+        guard DeviceDescriptor.supportedPollingRates.contains(hz),
+              var profile = selectedProfile else {
+            return
+        }
+        guard profile.pollingRateHz != hz else { return }
+        profile.pollingRateHz = hz
+        updateProfile(profile)
+        applySelectedProfile(reason: .explicitApply)
     }
 
     func updateProfile(_ profile: MouseProfile) {
         guard let index = bundle.profiles.firstIndex(where: { $0.id == profile.id }) else { return }
-        let existingInvalidDraft = draftsByProfileID[profile.id].map { !$0.isValid } ?? false
+        let existingDraft = draftsByProfileID[profile.id]
+        let existingInvalidDraft = existingDraft.map { !$0.isValid } ?? false
         bundle.profiles[index] = profile
         if existingInvalidDraft {
             // Keep the invalid DPI draft; button/wheel edits must not discard it.
@@ -798,7 +1028,10 @@ final class AppModel: ObservableObject {
                 profileDraft = draftsByProfileID[profile.id]
             }
         } else {
-            let draft = ProfileDraft(profile: profile)
+            var draft = ProfileDraft(profile: profile)
+            if existingDraft?.independentXYEnabled == true && profile.dpiStagesY != nil {
+                draft.independentXYEnabled = true
+            }
             draftsByProfileID[profile.id] = draft
             if selectedProfile?.id == profile.id {
                 profileDraft = draft
@@ -836,16 +1069,50 @@ final class AppModel: ObservableObject {
     }
 
     func addProfile() {
-        if let currentID = selectedProfile?.id, let draft = profileDraft {
-            draftsByProfileID[currentID] = draft
-        }
         let profile = MouseProfile(
-            name: "Profile \(bundle.profiles.count + 1)",
+            name: uniqueProfileName(base: "Profile \(bundle.profiles.count + 1)"),
             dpiStages: [800, 1600],
             activeStage: 1,
             pollingRateHz: 1000,
             autoReapplyEnabled: true
         )
+        appendAndSelectProfile(profile)
+    }
+
+    func addProfile(from preset: ProfilePreset) {
+        var profile = preset.makeProfile()
+        profile.name = uniqueProfileName(base: preset.name)
+        appendAndSelectProfile(profile)
+    }
+
+    func duplicateSelectedProfile() {
+        guard let selected = selectedProfile else { return }
+        let copy = selected.duplicated(named: uniqueProfileName(base: "\(selected.name) Copy"))
+        appendAndSelectProfile(copy)
+    }
+
+    private func uniqueProfileName(base: String) -> String {
+        let existingNames = Set(bundle.profiles.map { $0.name.lowercased() })
+        if !existingNames.contains(base.lowercased()) {
+            return base
+        }
+        var suffix = 2
+        while existingNames.contains("\(base) \(suffix)".lowercased()) {
+            suffix += 1
+        }
+        return "\(base) \(suffix)"
+    }
+
+    private func appendAndSelectProfile(_ profile: MouseProfile) {
+        guard bundle.profiles.count < ProfileSafetyLimits.maximumProfiles else {
+            warningMessage = "Maximum of \(ProfileSafetyLimits.maximumProfiles) profiles reached."
+            return
+        }
+        if let currentID = selectedProfile?.id, let draft = profileDraft {
+            draftsByProfileID[currentID] = draft
+        }
+        autoSwitchedAppName = nil
+        appSwitchCoordinator.recordManualSelection(profileID: profile.id)
         bundle.profiles.append(profile)
         bundle.selectedProfileID = profile.id
         let draft = ProfileDraft(profile: profile)
@@ -853,17 +1120,107 @@ final class AppModel: ObservableObject {
         profileDraft = draft
         _ = flushPendingSave()
         refreshProfileSummary()
+        refreshMappingWarning()
         syncRemapper()
+    }
+
+    func updateProfileAppearance(iconName: String?, accentColorName: String?) {
+        guard var profile = selectedProfile else { return }
+        profile.iconName = iconName
+        profile.accentColorName = accentColorName
+        updateProfile(profile)
+    }
+
+    func addAssociatedApp(bundleID: String, to profileID: UUID) {
+        let trimmed = bundleID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              let index = bundle.profiles.firstIndex(where: { $0.id == profileID }) else {
+            return
+        }
+        var profile = bundle.profiles[index]
+        guard profile.associatedAppBundleIDs.count < ProfileSafetyLimits.maximumAssociatedAppsPerProfile else {
+            warningMessage = "Profile already has the maximum of \(ProfileSafetyLimits.maximumAssociatedAppsPerProfile) bound apps."
+            return
+        }
+        guard !profile.associatedAppBundleIDs.contains(where: { $0.lowercased() == trimmed.lowercased() }) else {
+            return
+        }
+        profile.associatedAppBundleIDs.append(trimmed)
+        updateProfile(profile)
+    }
+
+    func removeAssociatedApp(bundleID: String, from profileID: UUID) {
+        guard let index = bundle.profiles.firstIndex(where: { $0.id == profileID }) else { return }
+        var profile = bundle.profiles[index]
+        profile.associatedAppBundleIDs.removeAll { $0.lowercased() == bundleID.lowercased() }
+        updateProfile(profile)
+    }
+
+    func exportBundleData() throws -> Data {
+        try ProfilePortability.exportBundleData(bundle)
+    }
+
+    func exportSelectedProfileData() throws -> Data {
+        if let profile = selectedProfile {
+            return try ProfilePortability.exportProfileData(profile)
+        }
+        return try ProfilePortability.exportBundleData(bundle)
+    }
+
+    @discardableResult
+    func importProfiles(from data: Data, mode: ProfileImportMode) throws -> ProfileImportResult {
+        let result = try ProfilePortability.importBundle(from: data, into: bundle, mode: mode)
+        if mode == .replaceAll {
+            draftsByProfileID.removeAll()
+        }
+        autoSwitchedAppName = nil
+        bundle = result.bundle
+        if let selectedID = bundle.selectedProfileID {
+            appSwitchCoordinator.recordManualSelection(profileID: selectedID)
+        }
+        reloadDraftFromSelectedProfile()
+        refreshProfileSummary()
+        refreshMappingWarning()
+        if !areWritesBlocked {
+            _ = flushPendingSave()
+        }
+        syncRemapper()
+        return result
+    }
+
+    func showHUD(_ payload: HUDOverlayController.Payload) {
+        guard hudEnabled else { return }
+        hudController.show(payload)
+    }
+
+    func previewHUD() {
+        let profile = selectedProfile
+        let stages = profile?.dpiStages ?? [activeDPI > 0 ? activeDPI : 800]
+        let stage = profile?.activeStage ?? 1
+        let dpiX = profile?.activeDPI ?? (activeDPI > 0 ? activeDPI : 800)
+        let dpiY = profile?.activeDPIY ?? dpiX
+        hudController.show(
+            .dpi(
+                stage: stage,
+                stageCount: max(stages.count, 1),
+                dpiX: dpiX,
+                dpiY: dpiY,
+                stages: stages
+            )
+        )
     }
 
     func deleteSelectedProfile() {
         guard bundle.profiles.count > 1, let selected = selectedProfile else { return }
+        appSwitchCoordinator.handleProfileDeleted(profileID: selected.id)
+        autoSwitchedAppName = nil
         draftsByProfileID.removeValue(forKey: selected.id)
         bundle.profiles.removeAll { $0.id == selected.id }
         bundle.selectedProfileID = bundle.profiles.first?.id
         reloadDraftFromSelectedProfile()
         _ = flushPendingSave()
         refreshProfileSummary()
+        refreshMappingWarning()
         syncRemapper()
     }
 
@@ -1076,6 +1433,7 @@ final class AppModel: ObservableObject {
             Task { @MainActor in
                 self?.setRemapperPaused(true)
                 self?.statusMessage = "Remapper paused (⌃⌥⌘R)"
+                self?.showHUD(.remapper(paused: true))
             }
         }
         callbacks.onHeldOutputsReleased = { [weak self] reason in
@@ -1113,19 +1471,21 @@ final class AppModel: ObservableObject {
     }
 
     private func advanceDPIStage(by delta: Int) {
-        guard var profile = selectedProfile else { return }
+        guard let profile = selectedProfile else { return }
         let next = min(max(profile.activeStage + delta, 1), profile.dpiStages.count)
-        guard next != profile.activeStage else { return }
-        profile.activeStage = next
-        updateProfile(profile)
-        applySelectedProfile(reason: .dpiCycle)
+        setActiveDPIStage(next)
     }
 
     private func advanceProfile(by delta: Int) {
         guard !bundle.profiles.isEmpty, let current = selectedProfile,
               let index = bundle.profiles.firstIndex(where: { $0.id == current.id }) else { return }
         let nextIndex = (index + delta + bundle.profiles.count) % bundle.profiles.count
-        selectProfile(bundle.profiles[nextIndex])
+        performProfileSwitch(
+            to: bundle.profiles[nextIndex],
+            isManualSelection: true,
+            autoTriggerAppName: nil,
+            presentHUD: true
+        )
     }
 
     private func syncRemapper() {
@@ -1238,6 +1598,7 @@ final class AppModel: ObservableObject {
         profileName = selectedProfile?.name ?? "No profile"
         if let profile = selectedProfile {
             activeDPI = profile.activeDPI
+            activeDPIY = profile.activeDPIY
             pollingRateHz = profile.pollingRateHz
         }
     }
@@ -1250,5 +1611,3 @@ final class AppModel: ObservableObject {
         mappingWarning = ProfileMappingValidator.warnings(for: profile).first?.message
     }
 }
-
-import AppKit

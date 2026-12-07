@@ -65,11 +65,23 @@ public protocol HardwareProfileApplying: AnyObject {
     func readState() throws -> DeviceState
     func readWheelHardwareState(capability: WheelHardwareCapability) -> HardwareWheelSettings
     func setDPIStages(activeStage: Int, stages: [Int]) throws
+    func setDPIStages(activeStage: Int, stagesX: [Int], stagesY: [Int]) throws
     func setDPI(_ dpi: Int) throws
+    func setDPI(x: Int, y: Int) throws
     func setPollingRate(hz: Int) throws
     func setScrollMode(_ mode: ScrollWheelMode) throws
     func setScrollAcceleration(_ enabled: Bool) throws
     func setScrollSmartReel(_ enabled: Bool) throws
+}
+
+public extension HardwareProfileApplying {
+    func setDPIStages(activeStage: Int, stagesX: [Int], stagesY: [Int]) throws {
+        try setDPIStages(activeStage: activeStage, stages: stagesX)
+    }
+
+    func setDPI(x: Int, y: Int) throws {
+        try setDPI(x)
+    }
 }
 
 public enum HardwareProfileApplier {
@@ -128,11 +140,11 @@ public enum HardwareProfileApplier {
         var plan = HardwareApplyPlan()
 
         if current.dpiStages != target.dpiStages
-            || current.dpiStagesY != target.dpiStages
+            || current.dpiStagesY != target.resolvedDPIStagesY
             || current.activeDPIStage != target.activeStage {
             plan.setDPIStages = true
         }
-        if current.dpiX != target.activeDPI || current.dpiY != target.activeDPI {
+        if current.dpiX != target.activeDPI || current.dpiY != target.activeDPIY {
             plan.setDPI = true
         }
         if current.pollingRateHz != target.pollingRateHz {
@@ -299,12 +311,12 @@ public enum HardwareProfileApplier {
         var retryPlan = HardwareApplyPlan()
 
         if current.dpiStages != target.dpiStages
-            || current.dpiStagesY != target.dpiStages
+            || current.dpiStagesY != target.resolvedDPIStagesY
             || current.activeDPIStage != target.activeStage {
             mismatches.append(.dpiStages)
             retryPlan.setDPIStages = true
         }
-        if current.dpiX != target.activeDPI || current.dpiY != target.activeDPI {
+        if current.dpiX != target.activeDPI || current.dpiY != target.activeDPIY {
             mismatches.append(.dpi)
             retryPlan.setDPI = true
         }
@@ -346,16 +358,36 @@ public enum HardwareProfileApplier {
         isStillCurrent: () -> Bool = { true }
     ) throws -> Bool {
         if plan.setDPIStages {
-            guard try performCommand(
-                { try client.setDPIStages(activeStage: target.activeStage, stages: target.dpiStages) },
-                isStillCurrent: isStillCurrent
-            ) else { return false }
+            if target.hasIndependentXYDPI {
+                guard try performCommand(
+                    {
+                        try client.setDPIStages(
+                            activeStage: target.activeStage,
+                            stagesX: target.dpiStages,
+                            stagesY: target.resolvedDPIStagesY
+                        )
+                    },
+                    isStillCurrent: isStillCurrent
+                ) else { return false }
+            } else {
+                guard try performCommand(
+                    { try client.setDPIStages(activeStage: target.activeStage, stages: target.dpiStages) },
+                    isStillCurrent: isStillCurrent
+                ) else { return false }
+            }
         }
         if plan.setDPI {
-            guard try performCommand(
-                { try client.setDPI(target.activeDPI) },
-                isStillCurrent: isStillCurrent
-            ) else { return false }
+            if target.hasIndependentXYDPI {
+                guard try performCommand(
+                    { try client.setDPI(x: target.activeDPI, y: target.activeDPIY) },
+                    isStillCurrent: isStillCurrent
+                ) else { return false }
+            } else {
+                guard try performCommand(
+                    { try client.setDPI(target.activeDPI) },
+                    isStillCurrent: isStillCurrent
+                ) else { return false }
+            }
         }
         if plan.setPolling {
             guard try performCommand(

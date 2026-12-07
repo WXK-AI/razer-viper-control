@@ -252,23 +252,33 @@ public struct RazerReport: Equatable, Sendable {
     }
 
     public static func setDPIStages(activeStage: Int, stages: [Int]) throws -> RazerReport {
-        let validated = try ProfileValidator.validateStages(stages, activeStage: activeStage)
+        try setDPIStages(activeStage: activeStage, stages: stages.map { (x: $0, y: $0) })
+    }
+
+    public static func setDPIStages(activeStage: Int, stages: [(x: Int, y: Int)]) throws -> RazerReport {
+        let validated = try ProfileValidator.validateStagesXY(
+            stagesX: stages.map { $0.x },
+            stagesY: stages.map { $0.y },
+            activeStage: activeStage
+        )
         var args = [UInt8](repeating: 0, count: argumentLength)
         args[0] = RazerVariableStorage.varStore.rawValue
         args[1] = UInt8(validated.activeStage)
-        args[2] = UInt8(validated.stages.count)
+        args[2] = UInt8(validated.stagesX.count)
 
         var offset = 3
-        for (index, dpi) in validated.stages.enumerated() {
+        for (index, pair) in zip(validated.stagesX, validated.stagesY).enumerated() {
+            let x = pair.0
+            let y = pair.1
             args[offset] = UInt8(index)
             offset += 1
-            args[offset] = UInt8((dpi >> 8) & 0xFF)
+            args[offset] = UInt8((x >> 8) & 0xFF)
             offset += 1
-            args[offset] = UInt8(dpi & 0xFF)
+            args[offset] = UInt8(x & 0xFF)
             offset += 1
-            args[offset] = UInt8((dpi >> 8) & 0xFF)
+            args[offset] = UInt8((y >> 8) & 0xFF)
             offset += 1
-            args[offset] = UInt8(dpi & 0xFF)
+            args[offset] = UInt8(y & 0xFF)
             offset += 1
             args[offset] = 0x00
             offset += 1
@@ -393,10 +403,11 @@ public enum RazerReportError: Error, LocalizedError, Equatable {
     }
 }
 
-public enum RazerValidationError: Error, LocalizedError, Equatable {
+public enum RazerValidationError: Error, LocalizedError, Equatable, Sendable {
     case emptyDPIStages
     case invalidActiveStage(Int, stageCount: Int)
     case invalidDPI(Int)
+    case mismatchedDPIStagesY(expected: Int, actual: Int)
     case unsupportedPollingRate(Int)
     case tooManyDPIStages(Int)
     case invalidWheelSpeedMultiplier
@@ -409,6 +420,8 @@ public enum RazerValidationError: Error, LocalizedError, Equatable {
             return "Active DPI stage \(stage) is invalid for \(stageCount) stages."
         case let .invalidDPI(dpi):
             return "DPI \(dpi) is outside the supported range \(DeviceDescriptor.minDPI)-\(DeviceDescriptor.maxDPI)."
+        case let .mismatchedDPIStagesY(expected, actual):
+            return "DPI Y stages count (\(actual)) must match X stages count (\(expected))."
         case let .unsupportedPollingRate(rate):
             return "Polling rate \(rate) Hz is not supported. Use 125, 500, or 1000 Hz."
         case let .tooManyDPIStages(count):
@@ -422,6 +435,12 @@ public enum RazerValidationError: Error, LocalizedError, Equatable {
 public enum ProfileValidator {
     public struct ValidatedStages: Equatable {
         public let stages: [Int]
+        public let activeStage: Int
+    }
+
+    public struct ValidatedStagesXY: Equatable, Sendable {
+        public let stagesX: [Int]
+        public let stagesY: [Int]
         public let activeStage: Int
     }
 
@@ -441,6 +460,19 @@ public enum ProfileValidator {
             }
         }
         return ValidatedStages(stages: stages, activeStage: activeStage)
+    }
+
+    public static func validateStagesXY(stagesX: [Int], stagesY: [Int], activeStage: Int) throws -> ValidatedStagesXY {
+        let validatedX = try validateStages(stagesX, activeStage: activeStage)
+        guard stagesY.count == validatedX.stages.count else {
+            throw RazerValidationError.mismatchedDPIStagesY(expected: validatedX.stages.count, actual: stagesY.count)
+        }
+        for dpi in stagesY {
+            guard (DeviceDescriptor.minDPI...DeviceDescriptor.maxDPI).contains(dpi) else {
+                throw RazerValidationError.invalidDPI(dpi)
+            }
+        }
+        return ValidatedStagesXY(stagesX: validatedX.stages, stagesY: stagesY, activeStage: validatedX.activeStage)
     }
 
     public static func validatePollingRate(_ rate: Int) throws {

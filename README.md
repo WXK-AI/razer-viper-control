@@ -37,15 +37,16 @@ Get the latest release from **[GitHub Releases](https://github.com/WXK-AI/razer-
 
 ## Features
 
-- **Menu bar status** — battery %, charging state, active profile, DPI, polling rate, remapper state
-- **Profiles** — multiple local profiles (JSON), quick switching, auto-reapply on reconnect
-- **Hardware control** — device-specific DPI stages, active stage, polling rate (125 / 500 / 1000 Hz)
-- **Software remapping** — session-wide button/scroll remapping via a `CGEvent` tap (mouse targets, shortcuts, URL, app launch, DPI/profile cycling). Not limited to the Razer mouse.
-- **Scroll tuning** — software speed/direction and shift-to-scroll-horizontal; optional hardware wheel settings when supported
-- **Safety** — emergency remapper pause via **⌃⌥⌘R**; mapping warnings when primary clicks are unavailable
-- **Diagnostics** — live input capture, wheel capability probe, permission shortcuts
-- **Launch at login** — optional menu bar startup
-- **CLI** — `RazerProbeCLI` for device probing and integration tests
+- **Quick-control menu bar popover** — configurable status readout (icon, battery %, DPI, or profile), inline profile chips, one-click DPI stage selector, polling rate toggle, live battery bar, and remapper quick controls
+- **Control Center (`NavigationSplitView`)** — sidebar sections for Overview, Performance, Buttons, Wheel, Profiles, and Diagnostics with live hardware sync diff indicator
+- **Interactive mouse button map** — clickable top-down Razer Viper V3 HyperSpeed diagram with inline inspector, macOS shortcut presets (`⌘[`, `⌘]`, Mission Control, Spaces, etc.), keystroke recorder, app launcher, and URL actions
+- **Precision DPI & polling control** — interactive DPI stage curve chart, 50-DPI sliders, independent X / Y DPI axis tuning, quick presets, and 125 / 500 / 1000 Hz polling rate cards
+- **Per-app auto-profile switching** — bind profiles to macOS applications (`NSWorkspace` frontmost app observer) with automatic base-profile revert
+- **Floating on-screen HUD** — sleek non-activating overlay when cycling DPI stages, switching profiles, or triggering emergency pause (**⌃⌥⌘R**)
+- **Adaptive HID polling & telemetry** — scales background polling from 5s (active UI) to 30s (power-saving idle) with event-driven removal detection, battery sparkline history, and drain-rate estimation
+- **Profile presets & portability** — built-in presets, duplication, custom icons/accents, and safety-validated JSON import/export
+- **Software remapping & scroll tuning** — session-wide `CGEvent` tap with hold recovery, circuit breaker, scroll speed/direction/Shift-to-horizontal tuning, and optional hardware wheel controls
+- **Diagnostics & CLI** — opt-in memory-only live input capture with filtering, wheel capability probe, quarantine restore, and `RazerProbeCLI`
 
 ---
 
@@ -125,10 +126,10 @@ See [`scripts/sign-release.sh`](scripts/sign-release.sh) for the full flow.
 ## Quick start
 
 1. Plug in the Razer Viper V3 HyperSpeed.
-2. Open **Settings…** from the menu bar (⌘,).
-3. On the **Profile** tab, set DPI stages and polling rate, then click **Apply Profile** (hardware commands go only to `1532:00B8`).
-4. Grant **Input Monitoring** and **Accessibility** (Settings → Diagnostics has shortcuts).
-5. On **Buttons** / **Wheel**, configure software remaps if desired, then enable **Enable software remapper**.
+2. Click the menu bar icon for quick profile, DPI stage, and polling switches — or click **Control Center…** (⌘,).
+3. In **Performance**, adjust DPI stages (including optional separate X/Y DPI) and polling rate, then click **Apply to Mouse** (⌘⏎).
+4. Grant **Input Monitoring** and **Accessibility** under **Diagnostics** when prompted.
+5. In **Buttons** / **Wheel**, click controls directly on the Viper V3 diagram to remap them, then toggle **Enable software remapper** and confirm session arming.
 6. Remember: software remapping is **session-wide** — trackpads and other mice can be affected while it is enabled.
 
 ---
@@ -144,7 +145,7 @@ Open **System Settings → Privacy & Security** and allow **RazerMenuBarApp** fo
 
 ### Emergency pause
 
-Press **⌃⌥⌘R** to pause the software remapper immediately if a mapping makes the pointer unusable. Re-enable from Settings after fixing mappings, or press the shortcut again if your build toggles pause.
+Press **⌃⌥⌘R** to pause the software remapper immediately if a mapping makes the pointer unusable. Resume from the menu bar popover or Control Center after fixing mappings.
 
 ---
 
@@ -154,7 +155,7 @@ Stored locally at:
 
 `~/Library/Application Support/RazerMenuBarApp/profiles-1532:00B8.json`
 
-Each profile includes: name, DPI stages, active stage, polling rate, button mappings, wheel settings, remapper toggle, and auto-reapply flag.
+Each profile includes: name, icon & accent color, DPI stages (optional separate X/Y stages), active stage, polling rate, bound app bundle IDs for per-app switching, button mappings, wheel settings, remapper toggle, and auto-reapply flag. Profiles can be exported and imported as validated JSON in **Control Center → Profiles** (imported profiles always disable software remapping until explicitly enabled and armed).
 
 ---
 
@@ -195,8 +196,8 @@ make release-dmg    # unsigned release + DMG in build/Release/
 
 | Path | Purpose |
 |------|---------|
-| `Sources/RazerCore/` | HID, remapper, profiles |
-| `RazerMenuBarApp/` | Menu bar app + settings UI |
+| `Sources/RazerCore/` | HID, remapper, profiles, adaptive polling, telemetry, portability |
+| `RazerMenuBarApp/` | Menu bar popover, Control Center UI, floating HUD |
 | `Sources/RazerProbeCLI/` | CLI probe tool |
 | `scripts/` | Release build, DMG packaging, optional signing |
 | `design/` | Icon and DMG artwork sources |
@@ -212,7 +213,7 @@ make release-dmg    # unsigned release + DMG in build/Release/
 | Software button and scroll remapping | Session-wide `CGEvent` tap — cannot identify which pointing device produced an event |
 | DriverKit exclusive ownership | Deferred future enhancement ([issue #2](https://github.com/WXK-AI/razer-viper-control/issues/2)); scaffold only, disabled in normal builds |
 
-Active plan: [`docs/plans/2026-07-18-reliability-and-status-ux-improvements.md`](docs/plans/2026-07-18-reliability-and-status-ux-improvements.md).
+Active plan: [`docs/plans/2026-12-07-v2-ux-performance-overhaul.md`](docs/plans/2026-12-07-v2-ux-performance-overhaul.md).
 
 Manual acceptance for the CGEvent remapper (button/drag/scroll/pause/permissions/session-wide scope/diagnostics): [`docs/testing/cgevent-remapper-acceptance.md`](docs/testing/cgevent-remapper-acceptance.md). Reliability / reconnect / status UX physical matrix (Task 19): [`docs/testing/reliability-acceptance.md`](docs/testing/reliability-acceptance.md). DriverKit physical matrix remains in [`docs/testing/driverkit-spike.md`](docs/testing/driverkit-spike.md).
 

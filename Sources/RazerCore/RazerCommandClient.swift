@@ -283,6 +283,16 @@ public final class RazerCommandClient: DeviceCommandClient, @unchecked Sendable 
         }
     }
 
+    public func setDPIStages(activeStage: Int, stagesX: [Int], stagesY: [Int]) throws {
+        try withLifecycleBoundary {
+            guard stagesX.count == stagesY.count else {
+                throw RazerValidationError.mismatchedDPIStagesY(expected: stagesX.count, actual: stagesY.count)
+            }
+            let pairs = zip(stagesX, stagesY).map { (x: $0.0, y: $0.1) }
+            _ = try send(try .setDPIStages(activeStage: activeStage, stages: pairs))
+        }
+    }
+
     public func setPollingRate(hz: Int) throws {
         try withLifecycleBoundary {
             try ProfileValidator.validatePollingRate(hz)

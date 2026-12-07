@@ -585,8 +585,16 @@ final class RazerCommandClientHardwareApplier: HardwareProfileApplying {
         try client.setDPIStages(activeStage: activeStage, stages: stages)
     }
 
+    func setDPIStages(activeStage: Int, stagesX: [Int], stagesY: [Int]) throws {
+        try client.setDPIStages(activeStage: activeStage, stagesX: stagesX, stagesY: stagesY)
+    }
+
     func setDPI(_ dpi: Int) throws {
         try client.setDPI(dpi)
+    }
+
+    func setDPI(x: Int, y: Int) throws {
+        try client.setDPI(x: x, y: y)
     }
 
     func setPollingRate(hz: Int) throws {
