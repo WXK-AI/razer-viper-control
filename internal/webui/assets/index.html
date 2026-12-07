@@ -1,0 +1,230 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Razer Viper V3 Control — Go Architecture</title>
+<style>
+  :root {
+    --bg: #0f1318; --surface: #171c24; --muted: #1f2630; --border: #2a3340;
+    --fg: #edf2f7; --fg-muted: #93a1b5; --accent: #44D62C; --accent-fg: #081205;
+    --danger: #ef4444; --blue: #3b82f6; --radius: 10px;
+  }
+  body.light {
+    --bg: #f3f5f8; --surface: #ffffff; --muted: #eaeff5; --border: #d5dde7;
+    --fg: #111827; --fg-muted: #64748b; --accent: #18a51f; --accent-fg: #ffffff;
+  }
+  * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif; }
+  body { margin: 0; background: var(--bg); color: var(--fg); display: flex; height: 100vh; overflow: hidden; }
+  body.popover { max-width: 390px; margin: 0 auto; border-left: 1px solid var(--border); border-right: 1px solid var(--border); }
+  aside { width: 220px; background: var(--surface); border-right: 1px solid var(--border); padding: 14px; display: flex; flex-direction: column; gap: 6px; }
+  body.popover aside { display: none; }
+  main { flex: 1; padding: 18px 22px; overflow-y: auto; display: flex; flex-direction: column; gap: 14px; position: relative; }
+  .nav-btn { text-align: left; padding: 9px 12px; border-radius: 8px; border: 1px solid transparent; background: transparent; color: var(--fg); cursor: pointer; font-weight: 500; }
+  .nav-btn.active { background: color-mix(in srgb, var(--accent) 18%, transparent); border-color: var(--accent); color: var(--accent); }
+  .row { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+  .between { justify-content: space-between; }
+  .grid3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; }
+  .card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 14px; display: flex; flex-direction: column; gap: 8px; }
+  .btn { padding: 7px 12px; border-radius: 8px; border: 1px solid var(--border); background: var(--muted); color: var(--fg); cursor: pointer; font-size: 13px; font-weight: 600; }
+  .btn.primary { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); }
+  .badge { padding: 3px 8px; border-radius: 999px; font-size: 12px; font-weight: 700; background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--accent); }
+  .muted { color: var(--fg-muted); font-size: 13px; }
+  .mono { font-family: "SF Mono", ui-monospace, monospace; font-size: 12px; }
+  .progress-track { width: 100%; height: 8px; background: var(--muted); border-radius: 999px; overflow: hidden; }
+  .progress-fill { height: 100%; background: var(--accent); transition: width .2s; }
+  .hud { position: fixed; top: 14px; right: 20px; background: color-mix(in srgb, var(--surface) 92%, var(--accent)); border: 1px solid var(--accent); padding: 9px 14px; border-radius: 999px; font-weight: 600; font-size: 13px; box-shadow: 0 10px 28px rgba(0,0,0,.35); display: none; }
+  .hud.show { display: block; }
+  svg.viper zone, svg .zone { cursor: pointer; transition: fill .15s; }
+  table { width: 100%; border-collapse: collapse; font-size: 12px; }
+  td, th { padding: 6px 8px; border-bottom: 1px solid var(--border); text-align: left; }
+</style>
+</head>
+<body>
+<aside>
+  <div style="font-weight:800;font-size:13px;letter-spacing:.04em;margin-bottom:6px">VIPER V3 • GO</div>
+  <div class="muted" style="font-size:11px;margin-bottom:4px">CONTROL CENTER</div>
+  <button class="nav-btn active" data-sec="overview" onclick="setSection('overview')">Overview</button>
+  <button class="nav-btn" data-sec="performance" onclick="setSection('performance')">Performance</button>
+  <button class="nav-btn" data-sec="buttons" onclick="setSection('buttons')">Buttons</button>
+  <button class="nav-btn" data-sec="wheel" onclick="setSection('wheel')">Wheel</button>
+  <button class="nav-btn" data-sec="profiles" onclick="setSection('profiles')">Profiles</button>
+  <button class="nav-btn" data-sec="diagnostics" onclick="setSection('diagnostics')">Diagnostics</button>
+  <div style="flex:1"></div>
+  <div class="muted" id="trayPreview">Tray: --</div>
+  <button class="btn" onclick="document.body.classList.toggle('light')">Toggle Theme</button>
+</aside>
+<main>
+  <div class="row between">
+    <div>
+      <h2 id="secTitle" style="margin:0;font-size:20px">Overview</h2>
+      <div class="muted" id="subHeader">Loading daemon state…</div>
+    </div>
+    <div class="row">
+      <span class="badge" id="batBadge">--%</span>
+      <button class="btn" onclick="togglePopover()">Popover Mode</button>
+      <button class="btn primary" onclick="rpc('apply',{})">Apply Hardware</button>
+    </div>
+  </div>
+  <div id="content"></div>
+</main>
+<div class="hud" id="hud"></div>
+<script>
+const TOKEN = new URLSearchParams(location.search).get('token') || '';
+let SNAP = null, SECTION = 'overview', SEL_CTRL = 'sideButton1', POPOVER = false, hudTimer = null;
+
+async function rpc(method, params) {
+  const res = await fetch('/api/rpc?token=' + encodeURIComponent(TOKEN), {
+    method: 'POST', headers: {'Content-Type':'application/json'},
+    body: JSON.stringify({method, params})
+  });
+  const data = await res.json();
+  if (data.error) { showHud('Error: ' + data.error); return null; }
+  if (data.result && data.result.deviceState) { SNAP = data.result; render(); }
+  return data.result;
+}
+function showHud(msg) {
+  if (!msg) return;
+  const el = document.getElementById('hud');
+  el.textContent = msg; el.classList.add('show');
+  clearTimeout(hudTimer); hudTimer = setTimeout(() => el.classList.remove('show'), 2200);
+}
+function setSection(s) {
+  SECTION = s;
+  document.querySelectorAll('.nav-btn').forEach(b => b.classList.toggle('active', b.dataset.sec === s));
+  render();
+}
+function togglePopover() {
+  POPOVER = !POPOVER;
+  document.body.classList.toggle('popover', POPOVER);
+  render();
+}
+function activeProfile() {
+  const b = SNAP.bundle;
+  return b.profiles.find(p => p.id === b.selectedProfileId) || b.profiles[0];
+}
+function renderSparkline(samples) {
+  if (!samples || samples.length < 2) return '';
+  const w = 520, h = 64;
+  const pts = samples.map((s,i) => {
+    const x = 8 + i * ((w - 16) / (samples.length - 1));
+    const y = h - 8 - ((s.percent / 100) * (h - 16));
+    return `${x.toFixed(1)},${y.toFixed(1)}`;
+  }).join(' ');
+  return `<svg width="100%" height="${h}" viewBox="0 0 ${w} ${h}" style="background:var(--muted);border-radius:8px">
+    <polyline fill="none" stroke="var(--accent)" stroke-width="2.5" points="${pts}" />
+  </svg>`;
+}
+function renderViperDiagram(sel) {
+  const fill = c => c === sel ? 'rgba(68,214,44,0.35)' : 'var(--muted)';
+  const stroke = c => c === sel ? '#44D62C' : 'var(--border)';
+  return `<svg width="220" height="310" viewBox="0 0 220 310" style="background:var(--muted);border-radius:12px">
+    <rect x="34" y="14" width="152" height="282" rx="58" fill="var(--surface)" stroke="var(--border)" stroke-width="2"/>
+    <rect class="zone" x="44" y="24" width="62" height="90" rx="10" fill="${fill('leftClick')}" stroke="${stroke('leftClick')}" onclick="SEL_CTRL='leftClick';render()"/>
+    <text x="58" y="72" fill="var(--fg)" font-size="11" font-weight="700">LMB</text>
+    <rect class="zone" x="114" y="24" width="62" height="90" rx="10" fill="${fill('rightClick')}" stroke="${stroke('rightClick')}" onclick="SEL_CTRL='rightClick';render()"/>
+    <text x="130" y="72" fill="var(--fg)" font-size="11" font-weight="700">RMB</text>
+    <rect class="zone" x="98" y="42" width="24" height="48" rx="8" fill="${fill('wheelClick')}" stroke="${stroke('wheelClick')}" onclick="SEL_CTRL='wheelClick';render()"/>
+    <text x="102" y="70" fill="var(--fg)" font-size="9" font-weight="700">WHL</text>
+    <rect class="zone" x="99" y="126" width="22" height="24" rx="6" fill="${fill('dpiButton')}" stroke="${stroke('dpiButton')}" onclick="SEL_CTRL='dpiButton';render()"/>
+    <text x="102" y="142" fill="var(--fg)" font-size="9" font-weight="700">DPI</text>
+    <rect class="zone" x="20" y="118" width="18" height="42" rx="6" fill="${fill('sideButton2')}" stroke="${stroke('sideButton2')}" onclick="SEL_CTRL='sideButton2';render()"/>
+    <text x="23" y="143" fill="var(--fg)" font-size="9" font-weight="700">S2</text>
+    <rect class="zone" x="20" y="166" width="18" height="42" rx="6" fill="${fill('sideButton1')}" stroke="${stroke('sideButton1')}" onclick="SEL_CTRL='sideButton1';render()"/>
+    <text x="23" y="191" fill="var(--fg)" font-size="9" font-weight="700">S1</text>
+    <circle cx="110" cy="250" r="9" fill="none" stroke="#44D62C" stroke-width="2"/>
+  </svg>`;
+}
+function render() {
+  if (!SNAP) return;
+  const p = activeProfile(), ds = SNAP.deviceState;
+  const bat = ds.batteryPercent ?? 0, xDpi = p.dpiStages[p.activeStage-1] || 800;
+  const yDpi = (p.dpiStagesY && p.dpiStagesY[p.activeStage-1]) || xDpi;
+  document.getElementById('secTitle').textContent = POPOVER ? 'Menu Bar Popover' : SECTION[0].toUpperCase() + SECTION.slice(1);
+  document.getElementById('subHeader').textContent = `${ds.transportName} • Profile: ${p.name} • ${xDpi}×${yDpi} DPI @ ${p.pollingRateHz} Hz`;
+  document.getElementById('batBadge').textContent = `Bat ${bat}%`;
+  document.getElementById('trayPreview').textContent = `Tray: ${SNAP.menuBarLabel || 'Viper'}`;
+  if (SNAP.hudMessage) showHud(SNAP.hudMessage);
+
+  const c = document.getElementById('content');
+  if (POPOVER) {
+    c.innerHTML = `<div class="card">
+      <div class="row between"><strong>Viper V3 HS</strong><span style="color:var(--accent);font-weight:700">${bat}%</span></div>
+      <div class="progress-track"><div class="progress-fill" style="width:${bat}%"></div></div>
+      <div class="muted">DPI Stages (${xDpi} DPI)</div>
+      <div class="row">${p.dpiStages.map((v,i)=>`<button class="btn ${i+1===p.activeStage?'primary':''}" onclick="rpc('dpi.set_stage',{stage:${i+1}})">${v}</button>`).join('')}</div>
+      <div class="muted">Polling Rate</div>
+      <div class="row">${[125,500,1000].map(hz=>`<button class="btn ${p.pollingRateHz===hz?'primary':''}" onclick="rpc('polling.set',{hz:${hz}})">${hz} Hz</button>`).join('')}</div>
+      <div class="muted">Active Profile</div>
+      <div class="row">${SNAP.bundle.profiles.map(pr=>`<button class="btn ${pr.id===p.id?'primary':''}" onclick="rpc('profiles.select',{id:'${pr.id}'})">${pr.name}</button>`).join('')}</div>
+    </div>`;
+    return;
+  }
+
+  if (SECTION === 'overview') {
+    c.innerHTML = `<div class="grid3">
+      <div class="card"><div class="muted">Battery Health</div><div style="font-size:26px;font-weight:800">${bat}%</div>
+        <div class="progress-track"><div class="progress-fill" style="width:${bat}%"></div></div>
+        <div class="muted">Drain: ${SNAP.drainPerHour.toFixed(1)}% / hr</div></div>
+      <div class="card"><div class="muted">Active Sensitivity</div><div style="font-size:26px;font-weight:800">${xDpi}×${yDpi} DPI</div>
+        <div class="muted">Stage ${p.activeStage} • ${p.pollingRateHz} Hz</div></div>
+      <div class="card"><div class="muted">Hardware Sync</div><div style="font-size:22px;font-weight:800">${SNAP.applyStatus}</div>
+        <div class="muted">Poll: ${SNAP.pollIntervalSec}s • Actor Go daemon</div></div>
+    </div>
+    <div class="card"><div class="row between"><strong>24h Battery Telemetry</strong><span class="muted">Adaptive Poll 5s / 30s</span></div>${renderSparkline(SNAP.batteryHistory)}</div>
+    <div class="card"><strong>Quick DPI Switch</strong><div class="row">${p.dpiStages.map((v,i)=>`<button class="btn ${i+1===p.activeStage?'primary':''}" onclick="rpc('dpi.set_stage',{stage:${i+1}})">Stage ${i+1}: ${v}</button>`).join('')}</div></div>`;
+  } else if (SECTION === 'performance') {
+    c.innerHTML = `<div class="card">
+      <div class="row between"><strong>DPI Stages & X/Y Independent Axis</strong>
+      <label class="row"><input type="checkbox" ${SNAP.independentXY?'checked':''} onchange="rpc('dpi.set_xy',{independent:this.checked,x:${xDpi},y:${yDpi}})"/> Independent X/Y</label></div>
+      <div class="row">${p.dpiStages.map((v,i)=>`<button class="btn ${i+1===p.activeStage?'primary':''}" onclick="rpc('dpi.set_stage',{stage:${i+1}})">S${i+1}: ${v}</button>`).join('')}</div>
+      <div class="row"><span>X DPI: ${xDpi}</span><input type="range" min="100" max="30000" step="50" value="${xDpi}" onchange="rpc('dpi.set_xy',{independent:${SNAP.independentXY},x:Number(this.value),y:${yDpi}})"/></div>
+      ${SNAP.independentXY ? `<div class="row"><span>Y DPI: ${yDpi}</span><input type="range" min="100" max="30000" step="50" value="${yDpi}" onchange="rpc('dpi.set_xy',{independent:true,x:${xDpi},y:Number(this.value)})"/></div>` : ''}
+    </div>
+    <div class="card"><strong>Polling Rate</strong><div class="row">${[125,500,1000].map(hz=>`<button class="btn ${p.pollingRateHz===hz?'primary':''}" onclick="rpc('polling.set',{hz:${hz}})">${hz} Hz</button>`).join('')}</div></div>`;
+  } else if (SECTION === 'buttons') {
+    const cur = (p.buttonMappings && p.buttonMappings[SEL_CTRL]) || {type:'passthrough'};
+    c.innerHTML = `<div class="row" style="align-items:flex-start">
+      <div class="card"><strong>Viper V3 Map</strong>${renderViperDiagram(SEL_CTRL)}</div>
+      <div class="card" style="flex:1"><strong>Selected Control: ${SEL_CTRL}</strong><div class="muted">Action: ${cur.type}</div>
+        <div class="row">
+          <button class="btn" onclick="rpc('button.set',{control:SEL_CTRL,action:{type:'passthrough'}})">Passthrough</button>
+          <button class="btn" onclick="rpc('button.set',{control:SEL_CTRL,action:{type:'disabled'}})">Disabled</button>
+          <button class="btn" onclick="rpc('button.set',{control:SEL_CTRL,action:{type:'nextDPIStage'}})">Next DPI</button>
+          <button class="btn" onclick="rpc('button.set',{control:SEL_CTRL,action:{type:'keyboardShortcut',shortcut:{keyCode:33,modifierFlags:0x100000}}})">⌘[ Back</button>
+          <button class="btn" onclick="rpc('button.set',{control:SEL_CTRL,action:{type:'keyboardShortcut',shortcut:{keyCode:30,modifierFlags:0x100000}}})">⌘] Fwd</button>
+        </div>
+      </div>
+    </div>`;
+  } else if (SECTION === 'wheel') {
+    const sw = p.wheelSettings.software;
+    c.innerHTML = `<div class="card"><strong>Hardware & Software Wheel Tuning</strong>
+      <div class="muted">Speed Multiplier: ${sw.verticalSpeedMultiplier.toFixed(2)}x • Direction: ${sw.scrollDirection}</div>
+      <div class="row">
+        <button class="btn ${sw.scrollDirection==='normal'?'primary':''}" onclick="rpc('wheel.set',{direction:'normal',speed:${sw.verticalSpeedMultiplier}})">Normal Scroll</button>
+        <button class="btn ${sw.scrollDirection==='inverted'?'primary':''}" onclick="rpc('wheel.set',{direction:'inverted',speed:${sw.verticalSpeedMultiplier}})">Natural (Inverted)</button>
+      </div>
+      <input type="range" min="0.25" max="3.0" step="0.05" value="${sw.verticalSpeedMultiplier}" onchange="rpc('wheel.set',{direction:'${sw.scrollDirection}',speed:Number(this.value)})"/>
+    </div>`;
+  } else if (SECTION === 'profiles') {
+    c.innerHTML = `<div class="card"><strong>Profiles</strong>${SNAP.bundle.profiles.map(pr=>`<div class="row between"><div><strong>${pr.name}</strong> <span class="muted">${pr.dpiStages[pr.activeStage-1]} DPI @ ${pr.pollingRateHz} Hz</span></div><button class="btn ${pr.id===p.id?'primary':''}" onclick="rpc('profiles.select',{id:'${pr.id}'})">${pr.id===p.id?'Active':'Activate'}</button></div>`).join('')}</div>
+    <div class="card"><strong>Curated Presets</strong><div class="row">
+      <button class="btn" onclick="rpc('profiles.add_preset',{presetId:'fps_esports'})">+ Esports FPS</button>
+      <button class="btn" onclick="rpc('profiles.add_preset',{presetId:'creative_cad'})">+ Creative CAD</button>
+      <button class="btn" onclick="rpc('profiles.add_preset',{presetId:'low_power'})">+ Battery Saver</button>
+    </div></div>`;
+  } else {
+    c.innerHTML = `<div class="card"><strong>Last 90-Byte Wire HID Packet</strong><div class="mono" style="word-break:break-all">${SNAP.lastReportHex}</div></div>
+    <div class="card"><strong>Telemetry Capture Stream (${SNAP.totalCaptures} total, latest 100)</strong>
+      <div style="max-height:280px;overflow:auto"><table><tr><th>#</th><th>Time</th><th>Source</th><th>Outcome</th></tr>
+      ${SNAP.recentCaptures.slice(-30).reverse().map(e=>`<tr><td>${e.seq}</td><td class="mono">${e.timestamp}</td><td>${e.source}</td><td>${e.outcome}</td></tr>`).join('')}
+      </table></div></div>`;
+  }
+}
+
+rpc('status', {});
+const es = new EventSource('/api/events?token=' + encodeURIComponent(TOKEN));
+es.onmessage = ev => { try { SNAP = JSON.parse(ev.data); render(); } catch(_) {} };
+</script>
+</body>
+</html>

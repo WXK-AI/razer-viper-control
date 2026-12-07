@@ -1,8 +1,11 @@
-.build/
 build/
-DerivedData/
 *.xcodeproj/
-*.xcworkspace/
+DerivedData/
 xcuserdata/
 .DS_Store
 .tools/
+/bin/
+/dist/
+*.test
+*.out
+coverage.txt
