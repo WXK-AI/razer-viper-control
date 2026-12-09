@@ -283,7 +283,7 @@ struct ButtonsSectionView: View {
 
     private func shortcutInspectorSection(control: PhysicalControl, current: ButtonAction, profile: MouseProfile) -> some View {
         let isCapturing = model.shortcutCaptureControl == control
-        let activeShortcut: KeyboardShortcut? = {
+        let activeShortcut: RazerCore.KeyboardShortcut? = {
             if case let .keyboardShortcut(shortcut) = current { return shortcut }
             return nil
         }()
@@ -451,7 +451,7 @@ private struct ShortcutCaptureMonitor: View {
                         return nil
                     }
                     let flags = UInt64(event.modifierFlags.intersection([.command, .option, .control, .shift]).rawValue)
-                    let shortcut = KeyboardShortcut(keyCode: keyCode, modifierFlags: flags)
+                    let shortcut = RazerCore.KeyboardShortcut(keyCode: keyCode, modifierFlags: flags)
                     if var profile = model.selectedProfile {
                         profile.buttonMappings[control] = .keyboardShortcut(shortcut)
                         if control == .wheelClick {
