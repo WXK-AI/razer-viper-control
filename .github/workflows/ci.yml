@@ -12,7 +12,7 @@ jobs:
   linux-test:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c8af683
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
@@ -27,14 +27,14 @@ jobs:
   macos-package:
     runs-on: macos-15
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c8af683
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
       - run: cargo test --workspace
       - run: bash scripts/install-mac.sh --output-dir dist
       - run: ditto -c -k --sequesterRsrc --keepParent dist/RazerViperControl-CPUI.app dist/RazerViperControl-CPUI-macos.zip
-      - uses: actions/upload-artifact@ea165f8d65b6e75b57510d77d8b4a1baecfa1050
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: RazerViperControl-CPUI-macos
           path: dist/RazerViperControl-CPUI-macos.zip
