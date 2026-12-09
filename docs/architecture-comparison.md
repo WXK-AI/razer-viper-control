@@ -10,9 +10,9 @@
 
 To find the objectively optimal engineering stack for a high-frequency macOS HID mouse control center and background remapping utility, we designed, built, verified, and benchmarked **six complete, idiomatic implementations** of **Razer Viper Control** across separate local git branches:
 
-1. **Swift + SwiftUI + AppKit (`arch/swift-swiftui-appkit`, `f37b2e0`)** — Baseline native macOS reference with IOKit HID, CoreGraphics `CGEventTap`, MenuBarExtra, SwiftUI + AppKit bridges, and 421 XCTest/Swift Testing test functions (`24,372` LOC across `84` `.swift` files). *Note: Statically audited + release-contract checked on Linux; not compiled/benchmarked on this Linux VM due to missing macOS/Xcode SDK.*
+1. **Swift + SwiftUI + AppKit (`arch/swift-swiftui-appkit`, `a4b09ec`)** — Baseline native macOS reference with IOKit HID, CoreGraphics `CGEventTap`, MenuBarExtra, SwiftUI + AppKit bridges, and 421 XCTest/Swift Testing test functions (`24,372` LOC across `84` `.swift` files). *Note: Statically audited + release-contract checked on Linux; not compiled/benchmarked on this Linux VM due to missing macOS/Xcode SDK.*
 2. **Go 1.24 Daemon + Embedded HTTP/SSE UI (`arch/go-daemon-ui`, `1eb3775`)** — Zero-dependency standard-library single-owner actor daemon (`razerd`) + CLI (`razerctl`) + Unix socket JSON-RPC + token-guarded embedded HTML/SVG SSE UI + Darwin CGO IOKit/CG/AppKit stubs. **Unmatched build speed (`0.229s` warm edit), zero external supply chain (`0` deps), smallest total footprint (`8.48 MiB` combined binaries, `11.7 MiB` daemon+UI RSS), and 14/14 `-race` tests passing.**
-3. **Rust + CPUI (`arch/rust-cpui`, `32e1f83`)** — `cpui 0.1.4` pure-CPU immediate-mode 2D software renderer (`960x640` @ `2x` = `1920x1280` physical pixel buffer) paired with `razer-core` and `razer-cli` (`razer-probe`). **Fastest diff planner (`15.32 ns`), fastest button remapper hotpath (`20.37 ns`), `33.35 us` idle frame (`0` damaged pixels), `9.18 MiB` single binary, 26/26 `--release` tests passing.**
+3. **Rust + CPUI (`arch/rust-cpui`, `fc35bb2`)** — `cpui 0.1.4` pure-CPU immediate-mode 2D software renderer (`960x640` @ `2x` = `1920x1280` physical pixel buffer) paired with `razer-core` and `razer-cli` (`razer-probe`). **Fastest diff planner (`15.32 ns`), fastest button remapper hotpath (`20.37 ns`), `33.35 us` idle frame (`0` damaged pixels), `9.18 MiB` single binary, 26/26 `--release` tests passing.**
 4. **Rust + NSH (`arch/rust-nsh`, `8517cda`)** — `nsh 0.8.1` declarative native OS widget tree reconciler (`AppKit` on macOS, `GTK 4.14.5` on Linux, `Win32` on Windows) with built-in native system tray (`17.22 MiB` stripped binary, `16,544 KB` headless RSS, **25/25 `--release` tests passing**).
 5. **Rust + Upstream GPUI (`arch/rust-gpui`, `e8474f9`)** — `gpui-kit 0.13.0` on Upstream Zed GPUI (`gpui-pre 0.3.16`) + native OS tray via `gpui-tray 0.3.0`. GPU-accelerated shader pipeline (`Metal` on macOS, `wgpu` on Linux) with headless UI interaction & 7-case frame benchmarks (**25/25 `--release` tests passing**).
 6. **Rust + GPUI Fast (`arch/rust-gpui-fast`, `cf7e1bb`)** — `gpui-kit 0.13.0` switched to `gpui-fast 0.1.22` with a purpose-built **Retained-Mode Granular Entity Graph** (`ViperStore` + `EventEmitter<StoreEvent>` + 11 isolated view entities). Achieves **`0 / 0 / 0 / 60` re-renders** (`100%` retained `ViperFastRoot`, `SidebarView`, and 5,000-row `DiagnosticsPanelView` during live HUD/DPI ticks), **`28.8x` faster idle frames (`37.97 us`)**, **`6.05x` faster 5,000-row virtual list scrolling (`448.99 us`)**, and **`16.24x` faster compact popover ticks (`28.01 us`)** than Upstream GPUI (**25/25 `--release` tests passing**), at the cost of `gpui-tray 0.3.0` ecosystem incompatibility.
@@ -21,8 +21,8 @@ To find the objectively optimal engineering stack for a high-frequency macOS HID
 - **Best Raw UI Frame Efficiency & Retained Isolation:** **`arch/rust-gpui-fast`** (`cf7e1bb`) — `37.97 us` idle, `448.99 us` 5k list scroll, `0` wasted parent/sidebar/diagnostics rebuilds on HUD ticks (`426.06 us` end-to-end including `store.update` + `apply_to_hardware`!).
 - **Best Production Rust GPU + Native Tray Right Now:** **`arch/rust-gpui`** (`e8474f9`) — `gpui-tray 0.3.0` works out of the box with `gpui-pre 0.3.16`, while `gpui-fast` cannot compile `gpui-tray`.
 - **Best Systems Maintainability, Cold/Warm Velocity & Daemon Footprint:** **`arch/go-daemon-ui`** (`1eb3775`) — `0` external dependencies, `25.21s` cold / `0.229s` warm rebuild, `11,980 KB` RSS for a resident background daemon + WebUI.
-- **Best Zero-Driver Portable Native Look on Apple Hardware:** **`arch/swift-swiftui-appkit`** (`f37b2e0`) — zero binary overhead on macOS (links OS frameworks dynamically), full AX/IOKit/CGEventTap maturity, and `421` existing tests, **OR** a **Hybrid Daemon (`razer-core` / Go `razerd`) + Native Thin Shell**.
-- **Best Rust No-GPU Deterministic Fallback:** **`arch/rust-cpui`** (`32e1f83`) — `9.18 MiB` binary (`4.7x` smaller than GPUI Fast), `311` crates (`537` fewer than GPUI), `33.35 us` zero-damage idle, zero shader compilation or GPU driver dependency.
+- **Best Zero-Driver Portable Native Look on Apple Hardware:** **`arch/swift-swiftui-appkit`** (`a4b09ec`) — zero binary overhead on macOS (links OS frameworks dynamically), full AX/IOKit/CGEventTap maturity, and `421` existing tests, **OR** a **Hybrid Daemon (`razer-core` / Go `razerd`) + Native Thin Shell**.
+- **Best Rust No-GPU Deterministic Fallback:** **`arch/rust-cpui`** (`fc35bb2`) — `9.18 MiB` binary (`4.7x` smaller than GPUI Fast), `311` crates (`537` fewer than GPUI), `33.35 us` zero-damage idle, zero shader compilation or GPU driver dependency.
 
 ---
 
@@ -31,8 +31,8 @@ To find the objectively optimal engineering stack for a high-frequency macOS HID
 | Branch | Commit SHA | Stack / UI Engine | Exact Verification Commands Run on VM | Latest Verified Result |
 | :--- | :--- | :--- | :--- | :--- |
 | `main` | `d2305c0` | Base release-contract harness | `bash scripts/verify-release-contract.sh` | Clean baseline (`=== all checks passed ===`) |
-| `arch/swift-swiftui-appkit` (`feat/v2-ux-performance-overhaul`) | `f37b2e0` | Swift 5.9, SwiftUI, AppKit, IOKit, CoreGraphics | `bash scripts/verify-release-contract.sh` + static Swift LOC/test audit | Contract passed (`=== all checks passed ===`); **421** `@Test`/`func test` across **84** files (**Not compiled locally**: no macOS/Xcode SDK on Linux) |
-| `arch/rust-cpui` | `32e1f83` | Rust 1.100.0 (`2024`), `cpui 0.1.4`, `razer-core`, `razer-cli` (`razer-probe`) | `cargo test --workspace --release`, `razer-probe bench --json`, `bash scripts/verify-release-contract.sh` | **26/26 passed** (22 core + 3 offscreen CPU UI + 1 HID); contract passed |
+| `arch/swift-swiftui-appkit` (`feat/v2-ux-performance-overhaul`) | `a4b09ec` | Swift 5.9, SwiftUI, AppKit, IOKit, CoreGraphics | `bash scripts/verify-release-contract.sh` + static Swift LOC/test audit | Contract passed (`=== all checks passed ===`); **421** `@Test`/`func test` across **84** files (**Not compiled locally**: no macOS/Xcode SDK on Linux) |
+| `arch/rust-cpui` | `fc35bb2` | Rust 1.100.0 (`2024`), `cpui 0.1.4`, `razer-core`, `razer-cli` (`razer-probe`) | `cargo test --workspace --release`, `razer-probe bench --json`, `bash scripts/verify-release-contract.sh` | **26/26 passed** (22 core + 3 offscreen CPU UI + 1 HID); contract passed |
 | `arch/go-daemon-ui` | `1eb3775` | Go 1.24.3 stdlib daemon (`razerd`), CLI (`razerctl`), Unix IPC, embedded HTTP/SSE UI | `go test -race -count=1 -v ./...`, `go test -bench=. -benchmem ./...`, `bash scripts/verify-release-contract.sh` | **14/14 passed** (0 race detector warnings); 10 benchmarks measured; contract passed |
 | `arch/rust-nsh` | `8517cda` | Rust 1.100.0 (`2024`), `nsh 0.8.1` (GTK 4.14.5 on Linux / AppKit on macOS) + `nsh-testing` | `cargo test --workspace --release`, `bash scripts/verify-release-contract.sh` | **25/25 passed** (22 core + 1 HID + 2 `nsh_testing::Headless` flows); contract passed |
 | `arch/rust-gpui` | `e8474f9` | Rust 1.100.0 (`2024`), `gpui-kit 0.13.0` (`gpui-pre 0.3.16`), `gpui-tray 0.3.0` | `cargo test --workspace --release -- --nocapture`, `bash scripts/verify-release-contract.sh` | **25/25 passed** (22 core + 1 HID + 2 `#[gpui_kit::test]`); 7 UI benchmarks; contract passed |
@@ -44,7 +44,7 @@ To find the objectively optimal engineering stack for a high-frequency macOS HID
 
 | Metric | Swift / SwiftUI (`arch/swift-swiftui-appkit`) | Go Daemon+SSE (`arch/go-daemon-ui`) | Rust + CPUI (`arch/rust-cpui`) | Rust + NSH (`arch/rust-nsh`) | Rust + Upstream GPUI (`arch/rust-gpui`) | Rust + GPUI Fast (`arch/rust-gpui-fast`) |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
-| **Commit** | `f37b2e0` | `1eb3775` | `32e1f83` | `8517cda` | `e8474f9` | `cf7e1bb` |
+| **Commit** | `a4b09ec` | `1eb3775` | `fc35bb2` | `8517cda` | `e8474f9` | `cf7e1bb` |
 | **Core + HID + CLI LOC** | `9,129` (`8,917` core + `212` CLI) | `3,059` prod Go (total w/ daemon+IPC+UI assets) | `3,814` (`3,212` + `394` + `208`) | `3,814` (`3,212` + `394` + `208`) | `3,814` (`3,212` + `394` + `208`) | `3,814` (`3,212` + `394` + `208`) |
 | **UI / App LOC** | `5,598` | `230` embedded HTML/SVG (+ Go HTTP/IPC) | `1,321` | `1,209` | `1,237` | `1,851` (isolated entities) |
 | **Test LOC** | `9,645` (`421` functions) | `615` | `424` | `535` | `634` | `870` |
@@ -228,7 +228,7 @@ flowchart LR
 
 ## 9. Per-Architecture Deep Analysis
 
-### 1. `arch/swift-swiftui-appkit` (`f37b2e0`)
+### 1. `arch/swift-swiftui-appkit` (`a4b09ec`)
 - **Strengths:** Zero FFI impedance mismatch with Apple's HID/Accessibility/NSStatusItem/NSPopover APIs; smallest on-disk macOS app bundle because system frameworks live in macOS's dyld shared cache; mature 421-function XCTest/Swift Testing suite (`24,372` LOC); true native `MenuBarExtra` + translucent vibrancies.
 - **Weaknesses:** Zero Linux/Windows portability; highest codebase verbosity (`24.3k` LOC vs `3.9k–6.5k` LOC); Swift concurrency (`@MainActor` / actor hops) + ARC overhead requires careful structuring (`LockFree` / `@unchecked Sendable` mirrors) inside real-time `CGEventTap` callbacks; SwiftUI `List` performance degrades past a few thousand dynamic log items unless wrapped in `NSTableView`.
 - **Pitfalls Verified:** Could not compile or run tests locally on our Linux VM — requires `macos-15` CI runners or local Xcode (`project.yml` + `xcodegen`), lengthening cross-OS verification feedback loops.
@@ -238,7 +238,7 @@ flowchart LR
 - **Weaknesses:** Requires CGO trampolines for `IOKit`/`CGEventTap`/`NSStatusItem` (~1–2 us boundary call on every tapped event, plus macOS Go runtime signal/GC stop-the-world pauses, albeit sub-millisecond in Go 1.24); embedded browser UI lacks a native AppKit borderless menu-bar popover unless wrapped in `WKWebView` via CGO; `encoding/json` (`21.65 us`) and unpooled slices (`259.9 ns` diff plan) cost slightly more than Rust.
 - **Pitfalls Verified:** Never share `go:embed` static HTTP routes without ephemeral session bearer tokens (solved cleanly via per-boot random hex token guard in `webui`).
 
-### 3. `arch/rust-cpui` (`32e1f83`)
+### 3. `arch/rust-cpui` (`fc35bb2`)
 - **Strengths:** **Pure deterministic software rendering (`cpui 0.1.4`)** with damage-rect dirty-region culling (`33.35 us` idle w/ `0 px` damaged; `17.76 us` compact popover idle); zero Metal/Vulkan driver quirks, zero shader warm-up stalls, smallest Rust GUI binary (`9.18 MiB`), `538` fewer external crates than GPUI, fastest core diff (`15.32 ns`) and remapper (`20.37 ns`).
 - **Weaknesses:** Full-screen damage blasts CPU fill rate (`13.88 ms` cold frame at `1920x1280` physical pixels; `3.33 ms` on full tab rotation painting `2.46M px`); lacks built-in native tray icon and system accessibility tree (`accesskit`) richness; `thin-LTO` hurts dev edit cycles (`76.25s`).
 - **Pitfalls Verified:** Offscreen software scaling on HiDPI Retina displays quadruples pixel bandwidth (`960x640` -> `1920x1280`), making dirty-rectangle minimization mandatory to stay under `8.3 ms` (120 Hz).
@@ -287,3 +287,22 @@ flowchart LR
 1. **Always-On Background Daemon (`razer-core` in Rust — ~`613 KB` CLI / `< 2–3 MB` RSS, `20.37 ns` hotpath, `0` UI RAM):** Owns the `CGEventTap` remapper, `IOKit` HID 90-byte feature queue, hardware diff applier (`15.32 ns`), per-app foreground watcher, and Unix domain socket RPC server — keeping `0` GPU textures, `0` Metal contexts, and `0` WebViews resident while gaming.
 2. **Tiny Native Menu Bar Status Agent (`NSStatusItem` / `NSH` / `tray-icon` — ~`< 5 MB` RSS):** Renders live `84% • 800 DPI` in the macOS menu bar and spawns/focuses the rich UI only on click.
 3. **On-Demand `GPUI Fast` Control Center (`arch/rust-gpui-fast` retained entity graph):** Launches lazily when opening full settings/diagnostics, delivering **120+ Hz Metal shader responsiveness** (`448.99 us` 5,000-row input tap inspection, `0` wasted parent rebuilds during live DPI HUD previews), and tears down its `43 MiB` GPU memory completely on window close.
+
+---
+
+### Running, Downloading & Launching on Your Mac (`scripts/test-on-mac.sh`)
+
+```bash
+git fetch origin
+git checkout docs/architecture-comparison
+
+# Option A: Download pre-built macos-15 .app bundles from GitHub Actions
+bash scripts/test-on-mac.sh --download-ci
+
+# Option B: Run every native macOS test suite & package all 6 .app bundles locally
+bash scripts/test-on-mac.sh --arch all
+
+# Launch any single implementation directly on macOS
+bash scripts/test-on-mac.sh --launch gpui
+bash scripts/test-on-mac.sh --launch go
+```
