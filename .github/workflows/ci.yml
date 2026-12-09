@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, arch/swift-swiftui-appkit]
   pull_request:
 
 env:
@@ -67,3 +67,14 @@ jobs:
 
       - name: Build RazerMenuBarApp
         run: xcodebuild -scheme RazerMenuBarApp -configuration Debug -derivedDataPath build/ReviewDerivedData build
+
+      - name: Package RazerMenuBarApp artifact
+        run: |
+          mkdir -p dist
+          ditto -c -k --sequesterRsrc --keepParent build/ReviewDerivedData/Build/Products/Debug/RazerMenuBarApp.app dist/RazerViperControl-Swift-macos.zip
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: RazerViperControl-Swift-macos
+          path: dist/RazerViperControl-Swift-macos.zip
+          retention-days: 7
