@@ -9,6 +9,7 @@ package hid
 #include <CoreGraphics/CoreGraphics.h>
 #include <stdint.h>
 #include <stdbool.h>
+#include <stdlib.h>
 
 typedef struct {
     IOHIDManagerRef manager;
@@ -122,17 +123,17 @@ func (t *IOKitTransport) Sleep(d time.Duration) { time.Sleep(d) }
 func (t *IOKitTransport) Close() {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if t.handle.device != nil {
+	if t.handle.device != 0 {
 		C.razer_close_viper(t.handle)
-		t.handle.device = nil
-		t.handle.manager = nil
+		t.handle.device = 0
+		t.handle.manager = 0
 	}
 }
 
 func (t *IOKitTransport) SetFeatureReport(report [protocol.ReportLength]byte) error {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if t.handle.device == nil {
+	if t.handle.device == 0 {
 		return hardware.ErrDeviceNotOpen
 	}
 	rc := C.razer_set_report(t.handle.device, (*C.uint8_t)(unsafe.Pointer(&report[0])), C.CFIndex(protocol.ReportLength))
@@ -146,7 +147,7 @@ func (t *IOKitTransport) GetFeatureReport() ([protocol.ReportLength]byte, error)
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	var out [protocol.ReportLength]byte
-	if t.handle.device == nil {
+	if t.handle.device == 0 {
 		return out, hardware.ErrDeviceNotOpen
 	}
 	n := C.CFIndex(protocol.ReportLength)
@@ -160,7 +161,7 @@ func (t *IOKitTransport) GetFeatureReport() ([protocol.ReportLength]byte, error)
 func OpenBestAvailable(forceSim bool) hardware.Transport {
 	if !forceSim {
 		h := C.razer_open_viper(C.int(models.VendorID), C.int(models.ProductID), C.int(models.FeatureReportLength))
-		if h.device != nil {
+		if h.device != 0 {
 			return &IOKitTransport{handle: h}
 		}
 	}
