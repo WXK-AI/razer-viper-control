@@ -83,12 +83,12 @@ shasum -a 256 RazerMenuBarApp-macOS.dmg
 
 ### First launch and Gatekeeper
 
-Because release builds are ad-hoc signed and not notarized, macOS may block the first launch. Either:
+Because release builds are ad-hoc signed and not notarized, macOS may block the first launch.
 
-- right-click the app, choose **Open**, then **Open** again, or
-- go to **System Settings → Privacy & Security** and click **Open Anyway**.
+- **macOS 15 or later:** open the app once, dismiss the warning, then go to **System Settings → Privacy & Security** and click **Open Anyway**.
+- **macOS 13 and 14:** do the same, or right-click the app, choose **Open**, then **Open** again.
 
-After the first successful launch, the app opens normally. The same applies to a self-built DMG from `make release-dmg`: recipients need to use **Open** once, or run `xattr -dr com.apple.quarantine` on the app.
+After the first successful launch, the app opens normally. The same applies to a self-built DMG from `make release-dmg`: recipients need to allow it once in the same way, or run `xattr -dr com.apple.quarantine` on the app.
 
 A Gatekeeper-clean build requires Developer ID signing and notarization, which this project has not set up yet (no Apple Developer Program membership). You can do it yourself; see [Sign and notarize your own build](#sign-and-notarize-your-own-build).
 
@@ -166,7 +166,8 @@ chmod +x RazerProbeCLI
 
 | Component | Needs |
 |-----------|-------|
-| `RazerCore` library, `RazerProbeCLI` and tests | macOS 13+ and a Swift 5.9+ toolchain (Command Line Tools are enough) |
+| `RazerCore` library and `RazerProbeCLI` | macOS 13+ and a Swift 5.9+ toolchain (Command Line Tools are enough) |
+| Tests | Full **Xcode**, which provides XCTest |
 | Menu bar app | Full **Xcode** (not only Command Line Tools) and **[XcodeGen](https://github.com/yonaskolb/XcodeGen) 2.45.4** |
 | Regenerating the app icon (optional) | ImageMagick (`magick`) |
 
