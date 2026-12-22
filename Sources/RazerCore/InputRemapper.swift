@@ -67,6 +67,9 @@ public final class InputRemapper: @unchecked Sendable {
     /// Injectable keyboard-event posting seam used by production (default posts CGEvents).
     /// Tests replace this to observe order/flags without a window server.
     var postKeyboardEvent: (UInt16, Bool, CGEventFlags) -> Void = InputRemapper.defaultPostKeyboardEvent
+    /// Injectable mouse-event posting seam used by production (default posts to the HID tap).
+    /// Tests replace this to observe button and position without clicking on the host.
+    var postMouseEvent: (CGEvent) -> Void = { $0.post(tap: .cghidEventTap) }
 
     private let lock = NSLock()
     private var runningState = false
@@ -878,7 +881,7 @@ public final class InputRemapper: @unchecked Sendable {
         }
         applyMirroredMouseMetadata(to: cgEvent, from: sourceEvent, target: target)
         markSynthetic(cgEvent)
-        cgEvent.post(tap: .cghidEventTap)
+        postMouseEvent(cgEvent)
     }
 
     private func postMouseDrag(_ target: MouseButtonTarget, mirroring sourceEvent: CGEvent) {
@@ -900,7 +903,7 @@ public final class InputRemapper: @unchecked Sendable {
         }
         applyMirroredMouseMetadata(to: cgEvent, from: sourceEvent, target: target)
         markSynthetic(cgEvent)
-        cgEvent.post(tap: .cghidEventTap)
+        postMouseEvent(cgEvent)
     }
 
     /// Copies location-independent click/modifier metadata from the source event onto synthetics.

@@ -215,7 +215,7 @@ fi
 if missing_notary_output="$(
   env -u NOTARY_KEYCHAIN_PROFILE -u DEVELOPER_ID \
     bash "$SIGN_RELEASE_SCRIPT" 2>&1
-)" && printf '%s\n' "$missing_notary_output" | grep -q 'NOTARY_KEYCHAIN_PROFILE'; then
+)" && grep -q 'NOTARY_KEYCHAIN_PROFILE' <<<"$missing_notary_output"; then
   pass "sign-release exits safely with setup guidance when notarization credentials are absent"
 else
   fail "sign-release must exit before build/sign work when NOTARY_KEYCHAIN_PROFILE is absent"
