@@ -5,6 +5,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 OUT="$ROOT/build/Release"
 
 # Optional args: $1 = path to .app to package, $2 = output DMG path.
+# DMG_NOTARIZED_APP=1 (set by sign-release.sh) omits the unnotarized marker for a stapled app.
 APP="${1:-$OUT/RazerMenuBarApp.app}"
 DMG="${2:-$OUT/RazerMenuBarApp-macOS.dmg}"
 STAGING_NAME="dmg-staging"
@@ -61,6 +62,11 @@ if [ ! -d "$APP" ]; then
   exit 1
 fi
 
+if [ "${DMG_NOTARIZED_APP:-0}" = "1" ] && ! xcrun stapler validate "$APP"; then
+  echo "error: DMG_NOTARIZED_APP=1 requires a notarized and stapled app: $APP" >&2
+  exit 1
+fi
+
 STAGING="$OUT_CANON/$STAGING_NAME"
 DMG_RW="$OUT_CANON/$DMG_RW_NAME"
 
@@ -87,10 +93,12 @@ rm -f -- "$DMG"
 mkdir -p "$STAGING/.background"
 cp -R "$APP" "$STAGING/"
 # Marker sits next to the .app inside the DMG (unnotarized test packaging only).
-printf '%s\n' \
-  "UNNOTARIZED TEST BUILD — not for public distribution." \
-  "This artifact is ad-hoc signed and has NOT been notarized by Apple." \
-  > "$STAGING/UNNOTARIZED_TEST_BUILD.txt"
+if [ "${DMG_NOTARIZED_APP:-0}" != "1" ]; then
+  printf '%s\n' \
+    "UNNOTARIZED TEST BUILD — not for public distribution." \
+    "This artifact is ad-hoc signed and has NOT been notarized by Apple." \
+    > "$STAGING/UNNOTARIZED_TEST_BUILD.txt"
+fi
 ln -sf /Applications "$STAGING/Applications"
 if [ -f "$BACKGROUND" ]; then
   cp "$BACKGROUND" "$STAGING/.background/background.png"

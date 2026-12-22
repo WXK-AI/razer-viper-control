@@ -836,6 +836,7 @@ final class AppModel: ObservableObject {
     }
 
     func addProfile() {
+        guard bundle.canAddProfile else { return }
         if let currentID = selectedProfile?.id, let draft = profileDraft {
             draftsByProfileID[currentID] = draft
         }
@@ -1039,15 +1040,20 @@ final class AppModel: ObservableObject {
         }
     }
 
+    // Requesting access first lists the app in the pane that opens, so the user only flips a switch.
     func openInputMonitoringSettings() {
+        PermissionStatus.requestInputMonitoring()
         openPrivacySettings("Privacy_ListenEvent")
     }
 
     func openAccessibilitySettings() {
+        PermissionStatus.requestAccessibility()
         openPrivacySettings("Privacy_Accessibility")
     }
 
     func openPrivacyAndSecuritySettings() {
+        PermissionStatus.requestInputMonitoring()
+        PermissionStatus.requestAccessibility()
         openPrivacySettings("Privacy")
     }
 

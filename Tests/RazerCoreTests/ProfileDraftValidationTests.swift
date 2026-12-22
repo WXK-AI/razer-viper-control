@@ -90,4 +90,15 @@ final class ProfileDraftValidationTests: XCTestCase {
         draft.stageTexts[0] = "800"
         XCTAssertNil(ProfileDraft.requiredFlushBlockReason(drafts: [draft]))
     }
+
+    /// The store refuses such a name, so the draft must refuse it before the save fails.
+    func testNameTheStoreWouldRejectIsInvalid() {
+        var draft = baseDraft()
+        draft.name = String(repeating: "a", count: ProfileSafetyLimits.maximumProfileNameUTF8Bytes)
+        XCTAssertTrue(draft.isValid)
+
+        draft.name += "a"
+        XCTAssertFalse(draft.isValid)
+        XCTAssertNotNil(ProfileDraft.requiredFlushBlockReason(drafts: [draft]))
+    }
 }
