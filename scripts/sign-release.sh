@@ -23,6 +23,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 OUT="$ROOT/build/Release"
 APP="$OUT/RazerMenuBarApp.app"
 DMG="$OUT/RazerMenuBarApp-macOS.dmg"
+APP_ZIP="$OUT/RazerMenuBarApp-notarize.zip"
 REUSE_EXISTING=0
 
 for arg in "$@"; do
@@ -121,18 +122,29 @@ codesign --deep --force --options runtime --timestamp \
 
 codesign --verify --deep --strict --verbose=2 "$APP"
 
+# Staple the app before packaging: the DMG holds a copy, and an app dragged out of the
+# DMG only carries its own ticket.
+echo "Submitting app to Apple notarization…"
+rm -f -- "$APP_ZIP"
+ditto -c -k --keepParent "$APP" "$APP_ZIP"
+xcrun notarytool submit "$APP_ZIP" \
+  --keychain-profile "$NOTARY_KEYCHAIN_PROFILE" \
+  --wait
+rm -f -- "$APP_ZIP"
+xcrun stapler staple "$APP"
+
 echo "Packaging DMG…"
-bash "$ROOT/scripts/package-dmg.sh"
+DMG_NOTARIZED_APP=1 bash "$ROOT/scripts/package-dmg.sh"
 
 echo "Signing DMG…"
 codesign --force --timestamp --sign "$DEVELOPER_ID" "$DMG"
 
-echo "Submitting to Apple notarization…"
+echo "Submitting DMG to Apple notarization…"
 xcrun notarytool submit "$DMG" \
   --keychain-profile "$NOTARY_KEYCHAIN_PROFILE" \
   --wait
 
-echo "Stapling notarization ticket…"
+echo "Stapling DMG notarization ticket…"
 xcrun stapler staple "$DMG"
 
 # Post-staple Gatekeeper assessment (app + DMG).

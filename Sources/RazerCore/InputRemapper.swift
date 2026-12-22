@@ -444,8 +444,10 @@ public final class InputRemapper: @unchecked Sendable {
         _ release: HeldOutputRelease,
         finalize: (() -> Void)? = nil
     ) {
+        // An unknown cursor position must not leave a button held, so still post the release.
+        let cursor = CGEvent(source: nil)?.location ?? .zero
         for target in release.targets {
-            postMouseButton(target, down: false)
+            postMouseButton(target, down: false, at: cursor)
         }
         if !release.targets.isEmpty {
             lock.lock()
@@ -801,8 +803,8 @@ public final class InputRemapper: @unchecked Sendable {
                 callbacks.onInputDiagnostic?(wheelControl, .consumed, "scroll disabled")
             case let .mouseButton(target):
                 callbacks.onInputDiagnostic?(wheelControl, .remapped, "scroll→\(target)")
-                postMouseButton(target, down: true)
-                postMouseButton(target, down: false)
+                postMouseButton(target, down: true, at: event.location)
+                postMouseButton(target, down: false, at: event.location)
             case .keyboardShortcut, .nextDPIStage, .previousDPIStage, .nextProfile, .previousProfile, .openApp, .openURL:
                 callbacks.onInputDiagnostic?(wheelControl, .consumed, "scroll one-shot")
                 executeOneShotAction(action, callbacks: callbacks)
@@ -861,7 +863,18 @@ public final class InputRemapper: @unchecked Sendable {
         }
     }
 
-    private func postMouseButton(_ target: MouseButtonTarget, down: Bool, mirroring sourceEvent: CGEvent? = nil) {
+    private func postMouseButton(_ target: MouseButtonTarget, down: Bool, mirroring sourceEvent: CGEvent) {
+        postMouseButton(target, down: down, at: sourceEvent.location, metadataSource: sourceEvent)
+    }
+
+    /// `position` uses global display coordinates (top-left origin), as `CGEvent.location` does.
+    /// AppKit's `NSEvent.mouseLocation` has a bottom-left origin and must not be passed here.
+    private func postMouseButton(
+        _ target: MouseButtonTarget,
+        down: Bool,
+        at position: CGPoint,
+        metadataSource: CGEvent? = nil
+    ) {
         let (type, button): (CGEventType, CGMouseButton) = switch target {
         case .left: down ? (.leftMouseDown, .left) : (.leftMouseUp, .left)
         case .right: down ? (.rightMouseDown, .right) : (.rightMouseUp, .right)
@@ -870,7 +883,6 @@ public final class InputRemapper: @unchecked Sendable {
         case .side2: down ? (.otherMouseDown, CGMouseButton(rawValue: 4)!) : (.otherMouseUp, CGMouseButton(rawValue: 4)!)
         }
 
-        let position = sourceEvent?.location ?? NSEvent.mouseLocation
         guard let cgEvent = CGEvent(
             mouseEventSource: syntheticEventSource,
             mouseType: type,
@@ -879,7 +891,7 @@ public final class InputRemapper: @unchecked Sendable {
         ) else {
             return
         }
-        applyMirroredMouseMetadata(to: cgEvent, from: sourceEvent, target: target)
+        applyMirroredMouseMetadata(to: cgEvent, from: metadataSource, target: target)
         markSynthetic(cgEvent)
         postMouseEvent(cgEvent)
     }

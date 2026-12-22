@@ -109,7 +109,7 @@ Hardware changes are saved locally as you edit, but are only written to the mous
 | **Input Monitoring** | Access the mouse's HID feature reports, run diagnostic input capture, and observe input for the software remapper. |
 | **Accessibility** | Install the remapping event tap and post remapped events. |
 
-Open **System Settings → Privacy & Security**, then enable **RazerMenuBarApp** under both **Input Monitoring** and **Accessibility**. If the app is not listed, add it with the **+** button. The remapper cannot be enabled until both permissions are granted. If either permission is revoked while the remapper is running, it stops, releases any held buttons and must be armed again.
+In Settings, use the **Input Monitoring** and **Accessibility** buttons on the **Diagnostics** tab. The app asks macOS for access and opens the matching pane in **System Settings → Privacy & Security**, where you enable **RazerMenuBarApp**. If the app is not listed, add it with the **+** button. The remapper cannot be enabled until both permissions are granted. If either permission is revoked while the remapper is running, it stops, releases any held buttons and must be armed again.
 
 ## Software remapper
 
@@ -128,7 +128,7 @@ Profiles are stored per device at:
 
 Each profile stores a name, DPI stages, active stage, polling rate, button mappings, wheel settings, the remapper preference and the auto-reapply flag.
 
-- The file is written as an owner-only regular file and is limited to 1 MiB and 50 profiles.
+- The file is written as an owner-only regular file and is limited to 1 MiB and 50 profiles with names of up to 256 bytes.
 - On load, the file is validated (symlinks, ownership, size, DPI and polling ranges, shortcuts, URLs and app paths). An unreadable or invalid file is moved aside as a quarantined copy and defaults are loaded.
 - Quarantined copies are listed under **Diagnostics → Quarantined profiles**, where you can restore (after re-validation) or reveal them in Finder.
 
@@ -225,8 +225,9 @@ The script:
 
 1. Builds the Release app and CLI (unless you pass `--reuse-existing-build`, which requires `build/Release/BUILD_REVISION` to match the current git `HEAD` and a clean worktree).
 2. Signs the app with your Developer ID and the hardened runtime.
-3. Packages the drag-to-Applications DMG and signs it.
-4. Submits the DMG for notarization, staples the ticket and runs Gatekeeper checks.
+3. Submits the app for notarization and staples its ticket.
+4. Packages the drag-to-Applications DMG (without the unnotarized marker) and signs it.
+5. Submits the DMG for notarization, staples its ticket and runs Gatekeeper checks.
 
 If `NOTARY_KEYCHAIN_PROFILE` is not set, the script exits without building or signing anything. It never takes a notarization password on the command line.
 
