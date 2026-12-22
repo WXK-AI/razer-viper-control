@@ -40,6 +40,17 @@ public struct ProfileDraft: Equatable, Sendable {
         self.remapperEnabled = remapperEnabled
     }
 
+    /// Mirrors the store's name limit so an over-long name is refused before a save fails.
+    /// A blank name is allowed: `applying(to:)` keeps the previous one.
+    public var nameError: String? {
+        guard !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              name.utf8.count > ProfileSafetyLimits.maximumProfileNameUTF8Bytes
+        else {
+            return nil
+        }
+        return "Profile name is too long. Use a shorter name."
+    }
+
     public var stageErrors: [String?] {
         stageTexts.map { text in
             Self.stageError(for: text)
@@ -64,7 +75,8 @@ public struct ProfileDraft: Equatable, Sendable {
     }
 
     public var isValid: Bool {
-        stageErrors.allSatisfy { $0 == nil }
+        nameError == nil
+            && stageErrors.allSatisfy { $0 == nil }
             && activeStageError == nil
             && pollingError == nil
             && !stageTexts.isEmpty
@@ -124,6 +136,9 @@ public struct ProfileDraft: Equatable, Sendable {
 
     /// Required flush (quit / explicit save) must fail while any draft is invalid.
     public static func requiredFlushBlockReason(drafts: [ProfileDraft]) -> String? {
+        if drafts.contains(where: { $0.nameError != nil }) {
+            return "Profile draft has a name that is too long. Shorten it or discard changes before saving."
+        }
         if drafts.contains(where: { !$0.isValid }) {
             return "Profile draft has invalid DPI values. Fix them or discard changes before saving."
         }

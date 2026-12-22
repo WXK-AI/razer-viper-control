@@ -27,7 +27,7 @@ jobs:
     runs-on: macos-15
     steps:
       - name: Checkout with full tag history
-        # Pin to major v4 tag commit so Dependabot can still propose updates.
+        # Pinned to a commit; the version comment lets Dependabot propose updates.
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0

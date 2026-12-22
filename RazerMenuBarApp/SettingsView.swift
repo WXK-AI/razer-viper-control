@@ -159,6 +159,11 @@ private struct ProfileTab: View {
                                     model.updateDraft(draft)
                                 }
                             ))
+                            if let error = model.profileDraft?.nameError {
+                                Text(error)
+                                    .font(.caption)
+                                    .foregroundStyle(.orange)
+                            }
                         }
 
                         Picker("Active profile", selection: Binding(
@@ -176,6 +181,7 @@ private struct ProfileTab: View {
 
                         HStack {
                             Button("Add Profile") { model.addProfile() }
+                                .disabled(!model.bundle.canAddProfile)
                             Button("Delete Profile") { model.deleteSelectedProfile() }
                                 .disabled(model.bundle.profiles.count <= 1)
                         }
@@ -321,6 +327,14 @@ private struct ProfileTab: View {
                     Text("Required: \(model.permissions.summary)")
                         .font(.caption)
                         .foregroundStyle(.orange)
+                    HStack {
+                        if !model.permissions.inputMonitoringGranted {
+                            Button("Open Input Monitoring") { model.openInputMonitoringSettings() }
+                        }
+                        if !model.permissions.accessibilityGranted {
+                            Button("Open Accessibility") { model.openAccessibilitySettings() }
+                        }
+                    }
                 }
                 Toggle("Launch at login", isOn: Binding(
                     get: { model.launchAtLogin },
@@ -739,26 +753,28 @@ private struct DiagnosticsTab: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
 
-                GroupBox("DriverKit spike") {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text(model.driverStatusMessage)
-                        Text("State: \(model.driverActivationState.displayName)")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        if let error = model.driverLastError {
-                            Text(error)
+                if SystemExtensionManager.isDriverEmbedded {
+                    GroupBox("DriverKit spike") {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text(model.driverStatusMessage)
+                            Text("State: \(model.driverActivationState.displayName)")
                                 .font(.caption)
-                                .foregroundStyle(.orange)
+                                .foregroundStyle(.secondary)
+                            if let error = model.driverLastError {
+                                Text(error)
+                                    .font(.caption)
+                                    .foregroundStyle(.orange)
+                            }
+                            Text("Physical acceptance checklist: docs/testing/driverkit-spike.md")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                            HStack {
+                                Button("Activate Driver") { model.activateDriverExtension() }
+                                Button("Deactivate Driver") { model.deactivateDriverExtension() }
+                            }
                         }
-                        Text("Physical acceptance checklist: docs/testing/driverkit-spike.md")
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                        HStack {
-                            Button("Activate Driver") { model.activateDriverExtension() }
-                            Button("Deactivate Driver") { model.deactivateDriverExtension() }
-                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
 
                 GroupBox("Feature report probe") {

@@ -25,6 +25,20 @@ public struct PermissionStatus: Equatable, Sendable {
         )
     }
 
+    /// Asks macOS for Input Monitoring. The first call shows the system prompt and lists the
+    /// app in System Settings; later calls only report the current decision.
+    @discardableResult
+    public static func requestInputMonitoring() -> Bool {
+        CGRequestListenEventAccess()
+    }
+
+    /// Asks macOS for Accessibility, showing the system prompt while access is missing.
+    @discardableResult
+    public static func requestAccessibility() -> Bool {
+        let promptOption = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
+        return AXIsProcessTrustedWithOptions([promptOption: true] as CFDictionary)
+    }
+
     public var remapperReady: Bool {
         inputMonitoringGranted && accessibilityGranted
     }
