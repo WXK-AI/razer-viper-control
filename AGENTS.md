@@ -1,38 +1,63 @@
 # AGENTS.md
 
-## Cursor Cloud specific instructions
+## Working Agreement
 
-### Platform requirement (read first)
+Use this repository as the shared handoff point between Codex and Cursor.
 
-This repository is a **macOS-only** project and **cannot be built, tested, or run on the Linux Cloud Agent VM**. There is no Linux/Docker fallback.
+When planning, interview the user until the design is clear. Ask one question at a time, and include a recommended answer with each question. If a question can be answered by reading the codebase, inspect the codebase instead of asking.
 
-- `RazerCore` (a single SwiftPM module) unconditionally imports Apple-only system frameworks: `IOKit.hid`, `AppKit`, `CoreGraphics`, `ServiceManagement`, `ApplicationServices`. Because it is one module, *all* of its files must compile together, so even the pure-`Foundation` logic (`RazerReport`, `ProfileStore`) and its tests (`Tests/RazerCoreTests`) cannot be compiled on Linux.
-- `RazerProbeCLI` depends on `RazerCore`, so it inherits the same limitation.
-- `RazerMenuBarApp` is a SwiftUI/AppKit menu-bar app that requires **full Xcode** (`xcodebuild` + `XCTest`), generated via `xcodegen` (`make xcode`). None of these exist on Linux.
-- There are **no `#if os(macOS)` guards**, so nothing degrades gracefully off-Apple platforms.
-- CI (`.github/workflows/release.yml`) runs exclusively on `runs-on: macos-15`.
+Do not jump from a broad idea directly to implementation. Resolve decisions in dependency order: product behavior, data model, runtime architecture, UI, safety/recovery, tests, and release/verification.
 
-On Linux, `swift build` / `swift test` fail immediately with `error: no such module 'IOKit.hid'`. This is expected and is not a bug in the code or the environment setup.
+## Planning Handoff
 
-### What the environment provides
+Write implementation plans in `docs/plans/` as Markdown files. Use descriptive kebab-case names, for example `docs/plans/fix-scroll-remapper-edge-cases.md`.
 
-The Swift 6.x toolchain is installed via [`swiftly`](https://www.swift.org/install/linux/) at `~/.local/share/swiftly/bin`, so the `swift` CLI is available for inspecting the package, syntax-checking pure-`Foundation` files in isolation, and reproducing the platform error above. If `swift` is missing on a fresh VM, reinstall it:
+Each plan should include:
+
+- Goal
+- Current codebase facts
+- Decisions made
+- Open questions, if any
+- Implementation steps with checkboxes
+- Files expected to change
+- Tests and verification commands
+- Cursor handoff prompt
+
+Plans are allowed to be detailed, but they should be directly executable by another coding agent without requiring hidden conversation context.
+
+## Implementation Rules
+
+Prefer small, codebase-shaped changes. Preserve existing user work and unrelated diffs.
+
+For this project:
+
+- Core logic lives in `Sources/RazerCore/`.
+- The menu-bar app lives in `RazerMenuBarApp/`.
+- CLI diagnostics live in `Sources/RazerProbeCLI/`.
+- Unit tests live in `Tests/RazerCoreTests/`.
+- Xcode project generation is driven by `project.yml` and `scripts/xcode-build.sh`.
+
+Avoid production instrumentation that writes to absolute local paths. Avoid synchronous file I/O in input event-tap paths.
+
+## Verification
+
+Run targeted tests for changed logic, then broader verification when practical:
 
 ```bash
-cd /tmp && curl -fsSL -O https://download.swift.org/swiftly/linux/swiftly-$(uname -m).tar.gz \
-  && tar zxf swiftly-$(uname -m).tar.gz && ./swiftly init --assume-yes --quiet-shell-followup
-# then add ~/.local/share/swiftly/bin to PATH for the current shell
-export PATH="$HOME/.local/share/swiftly/bin:$PATH"
+swift test
+xcodebuild -scheme RazerMenuBarApp -configuration Debug -derivedDataPath build/ReviewDerivedData build
 ```
 
-### Standard commands (must be run on macOS 13+)
+In restricted Codex sandboxes, `swift test --disable-sandbox` may be needed when Swift writes module caches outside the workspace.
 
-These are documented in `README.md` and `Makefile`; do not duplicate them, just run them on a real Mac:
+If `project.yml` changes, regenerate and build the Xcode project with:
 
-- Core + CLI (Command Line Tools enough): `swift build`, `swift run RazerProbeCLI list`
-- Unit tests (needs full Xcode): `make test` (`swift test`)
-- Menu-bar app (needs full Xcode + `xcodegen`): `make xcode`, then `make xcode-run`
+```bash
+make xcode
+```
 
-### Working on this repo from a Linux Cloud Agent
+### Linux agents
 
-You can edit and reason about the Swift source, but you cannot produce build/test/run evidence here. Any change that touches `RazerCore`, `RazerProbeCLI`, or `RazerMenuBarApp` must be validated on a macOS host (or macOS CI) before it can be considered verified.
+This project only builds on macOS. `RazerCore` imports Apple frameworks (`IOKit.hid`, `AppKit`, `CoreGraphics`) without platform guards, so on Linux `swift build` and `swift test` fail with `no such module 'IOKit.hid'`. That is expected, not a broken environment.
+
+From Linux, `bash scripts/verify-release-contract.sh` still works. Push a branch and open a pull request to get build, test and launch evidence from the macOS jobs in `.github/workflows/ci.yml` before calling a change verified.

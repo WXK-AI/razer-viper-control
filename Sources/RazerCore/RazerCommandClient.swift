@@ -1,7 +1,99 @@
 import Foundation
 import IOKit.hid
 
-public enum RazerCommandError: Error, LocalizedError {
+/// Injectable lifecycle, I/O, and timing seam for Razer feature reports.
+public protocol RazerReportTransport: Sendable {
+    func open(nonSeizing: Bool) throws
+    func close()
+    func setFeatureReport(_ report: [UInt8]) throws
+    func getFeatureReport(length: Int) throws -> [UInt8]
+    func sleep(milliseconds: UInt64)
+}
+
+private final class IOHIDReportTransport: RazerReportTransport, @unchecked Sendable {
+    private let device: IOHIDDevice
+    private let reportID: CFIndex = 0
+
+    init(device: IOHIDDevice) {
+        self.device = device
+    }
+
+    func open(nonSeizing: Bool) throws {
+        let options = nonSeizing
+            ? IOOptionBits(kIOHIDOptionsTypeNone)
+            : IOOptionBits(kIOHIDOptionsTypeSeizeDevice)
+        let result = IOHIDDeviceOpen(device, options)
+        guard result == kIOReturnSuccess else {
+            throw mapOpenError(result)
+        }
+    }
+
+    func close() {
+        IOHIDDeviceClose(device, IOOptionBits(kIOHIDOptionsTypeNone))
+    }
+
+    func setFeatureReport(_ report: [UInt8]) throws {
+        let result = IOHIDDeviceSetReport(
+            device,
+            kIOHIDReportTypeFeature,
+            reportID,
+            report,
+            report.count
+        )
+        guard result == kIOReturnSuccess else {
+            throw mapTransportError(result, phase: "set")
+        }
+    }
+
+    func getFeatureReport(length: Int) throws -> [UInt8] {
+        var response = [UInt8](repeating: 0, count: length)
+        var responseLength = response.count
+        let result = IOHIDDeviceGetReport(
+            device,
+            kIOHIDReportTypeFeature,
+            reportID,
+            &response,
+            &responseLength
+        )
+        guard result == kIOReturnSuccess else {
+            throw mapTransportError(result, phase: "get")
+        }
+        guard responseLength <= response.count else {
+            throw RazerCommandError.invalidResponse(
+                "Expected at most \(response.count) bytes, got \(responseLength)."
+            )
+        }
+        return Array(response.prefix(responseLength))
+    }
+
+    func sleep(milliseconds: UInt64) {
+        usleep(useconds_t(milliseconds * 1_000))
+    }
+
+    private func mapOpenError(_ result: IOReturn) -> RazerCommandError {
+        switch result {
+        case kIOReturnNotPermitted, kIOReturnNotPrivileged:
+            return .permissionDenied("open result \(result)")
+        case kIOReturnExclusiveAccess:
+            return .blockedDeviceAccess("device already seized")
+        default:
+            return .transport("open result \(result)")
+        }
+    }
+
+    private func mapTransportError(_ result: IOReturn, phase: String) -> RazerCommandError {
+        switch result {
+        case kIOReturnNotPermitted, kIOReturnNotPrivileged:
+            return .permissionDenied("\(phase) result \(result)")
+        case kIOReturnExclusiveAccess:
+            return .blockedDeviceAccess("\(phase) result \(result)")
+        default:
+            return .transport("\(phase) result \(result)")
+        }
+    }
+}
+
+public enum RazerCommandError: Error, LocalizedError, Equatable {
     case deviceNotOpen
     case permissionDenied(String)
     case deviceBusy
@@ -41,6 +133,17 @@ public enum RazerCommandError: Error, LocalizedError {
         if case .blockedDeviceAccess = self { return true }
         return false
     }
+
+    /// Errors that usually mean the cached IOHIDDevice handle is dead or wedged
+    /// (sleep/wake, dongle re-enumeration, timeout). Clear and reopen the session.
+    public var shouldInvalidateSession: Bool {
+        switch self {
+        case .timeout, .transport, .deviceNotOpen, .invalidResponse, .deviceBusy:
+            return true
+        case .permissionDenied, .blockedDeviceAccess, .unsupportedCommand:
+            return false
+        }
+    }
 }
 
 public enum CommandSendResult: Equatable, Sendable {
@@ -55,7 +158,8 @@ public struct DeviceState: Equatable, Sendable {
     public var dpiY: Int
     public var activeDPIStage: Int
     public var dpiStages: [Int]
-    public var pollingRateHz: Int
+    public var dpiStagesY: [Int]
+    public var pollingRateHz: Int?
 
     public init(
         batteryPercent: Int = 0,
@@ -64,7 +168,8 @@ public struct DeviceState: Equatable, Sendable {
         dpiY: Int = 800,
         activeDPIStage: Int = 1,
         dpiStages: [Int] = [800],
-        pollingRateHz: Int = 1000
+        dpiStagesY: [Int]? = nil,
+        pollingRateHz: Int? = nil
     ) {
         self.batteryPercent = batteryPercent
         self.isCharging = isCharging
@@ -72,187 +177,297 @@ public struct DeviceState: Equatable, Sendable {
         self.dpiY = dpiY
         self.activeDPIStage = activeDPIStage
         self.dpiStages = dpiStages
+        self.dpiStagesY = dpiStagesY ?? dpiStages
         self.pollingRateHz = pollingRateHz
     }
 }
 
-public final class RazerCommandClient {
-    private let device: IOHIDDevice
-    private let reportID: CFIndex = 0
+public final class RazerCommandClient: DeviceCommandClient, @unchecked Sendable {
+    private let transport: any RazerReportTransport
+    /// Recursive because high-level operations compose lower-level public commands.
+    /// Open/close and feature-report I/O can never overlap across this boundary.
+    private let lifecycleLock = NSRecursiveLock()
 
     public init(device: IOHIDDevice) {
-        self.device = device
+        transport = IOHIDReportTransport(device: device)
+    }
+
+    public init(transport: any RazerReportTransport) {
+        self.transport = transport
+    }
+
+    public func probeWheelCapability() -> WheelCapabilityProbe.ProbeReport {
+        WheelCapabilityProbe.probe(client: self)
+    }
+
+    public func wheelProbeSummary(for report: WheelCapabilityProbe.ProbeReport) -> String {
+        let readback = readWheelHardwareState(capability: report.capability)
+        return WheelCapabilityProbe.summary(probeReport: report, readback: readback)
     }
 
     public func open(nonSeizing: Bool = true) throws {
-        let options = nonSeizing
-            ? IOOptionBits(kIOHIDOptionsTypeNone)
-            : IOOptionBits(kIOHIDOptionsTypeSeizeDevice)
-        let result = IOHIDDeviceOpen(device, options)
-        guard result == kIOReturnSuccess else {
-            throw mapOpenError(result)
+        try withLifecycleBoundary {
+            try transport.open(nonSeizing: nonSeizing)
         }
     }
 
     public func close() {
-        IOHIDDeviceClose(device, IOOptionBits(kIOHIDOptionsTypeNone))
+        withLifecycleBoundary {
+            transport.close()
+        }
     }
 
     @discardableResult
     public func send(_ request: RazerReport) throws -> RazerReport {
-        var lastError: Error?
+        try withLifecycleBoundary {
+            var lastError: Error?
 
-        for attempt in 1...DeviceDescriptor.maxCommandRetries {
-            do {
-                return try performRoundTrip(request)
-            } catch RazerCommandError.deviceBusy {
-                lastError = RazerCommandError.deviceBusy
-                Thread.sleep(forTimeInterval: 0.05 * Double(attempt))
-            } catch {
-                throw error
+            for attempt in 1...DeviceDescriptor.maxCommandRetries {
+                do {
+                    return try performRoundTrip(request)
+                } catch RazerCommandError.deviceBusy {
+                    lastError = RazerCommandError.deviceBusy
+                    if attempt < DeviceDescriptor.maxCommandRetries {
+                        transport.sleep(milliseconds: UInt64(50 * attempt))
+                    }
+                } catch {
+                    throw error
+                }
             }
-        }
 
-        throw lastError ?? RazerCommandError.deviceBusy
+            throw lastError ?? RazerCommandError.deviceBusy
+        }
     }
 
     public func readState() throws -> DeviceState {
-        let battery = try send(.getBatteryLevel())
-        let charging = try send(.getChargingStatus())
-        let dpi = try send(.getDPI())
-        let stages = try send(.getDPIStages())
-        let polling = try send(.getPollingRate())
+        try withLifecycleBoundary {
+            let battery = try send(.getBatteryLevel())
+            let charging = try send(.getChargingStatus())
+            let dpi = try send(.getDPI())
+            let stages = try send(.getDPIStages())
+            let polling = try send(.getPollingRate())
 
-        let decodedStages = stages.decodeDPIStages()
-        let stageValues = decodedStages.stages.map(\.x)
+            let decodedStages = try stages.decodeDPIStages()
+            let decodedDPI = dpi.decodeDPI()
+            let stageValuesX = decodedStages.stages.map(\.x)
+            let stageValuesY = decodedStages.stages.map(\.y)
 
-        return DeviceState(
-            batteryPercent: battery.decodeBatteryPercent(),
-            isCharging: charging.decodeCharging(),
-            dpiX: dpi.decodeDPI().x,
-            dpiY: dpi.decodeDPI().y,
-            activeDPIStage: decodedStages.activeStage,
-            dpiStages: stageValues.isEmpty ? [dpi.decodeDPI().x] : stageValues,
-            pollingRateHz: polling.decodePollingRateHz() ?? 1000
-        )
+            return DeviceState(
+                batteryPercent: battery.decodeBatteryPercent(),
+                isCharging: charging.decodeCharging(),
+                dpiX: decodedDPI.x,
+                dpiY: decodedDPI.y,
+                activeDPIStage: decodedStages.activeStage,
+                dpiStages: stageValuesX.isEmpty ? [decodedDPI.x] : stageValuesX,
+                dpiStagesY: stageValuesY.isEmpty ? [decodedDPI.y] : stageValuesY,
+                pollingRateHz: polling.decodePollingRateHz()
+            )
+        }
     }
 
     public func setDPI(_ dpi: Int) throws {
-        _ = try send(try .setDPI(x: dpi, y: dpi))
+        try withLifecycleBoundary {
+            try setDPI(x: dpi, y: dpi)
+        }
+    }
+
+    public func setDPI(x: Int, y: Int) throws {
+        try withLifecycleBoundary {
+            _ = try send(try .setDPI(x: x, y: y))
+        }
     }
 
     public func setDPIStages(activeStage: Int, stages: [Int]) throws {
-        _ = try send(try .setDPIStages(activeStage: activeStage, stages: stages))
+        try withLifecycleBoundary {
+            _ = try send(try .setDPIStages(activeStage: activeStage, stages: stages))
+        }
     }
 
     public func setPollingRate(hz: Int) throws {
-        try ProfileValidator.validatePollingRate(hz)
-        _ = try send(try .setPollingRate(hz: hz))
+        try withLifecycleBoundary {
+            try ProfileValidator.validatePollingRate(hz)
+            _ = try send(try .setPollingRate(hz: hz))
+        }
     }
 
     public func sendAllowingUnsupported(_ request: RazerReport) throws -> CommandSendResult {
-        var lastError: Error?
+        try withLifecycleBoundary {
+            var lastError: Error?
 
-        for attempt in 1...DeviceDescriptor.maxCommandRetries {
-            do {
-                let report = try performRoundTripAllowingUnsupported(request)
-                return report
-            } catch RazerCommandError.deviceBusy {
-                lastError = RazerCommandError.deviceBusy
-                Thread.sleep(forTimeInterval: 0.05 * Double(attempt))
-            } catch {
-                throw error
+            for attempt in 1...DeviceDescriptor.maxCommandRetries {
+                do {
+                    let report = try performRoundTripAllowingUnsupported(request)
+                    return report
+                } catch RazerCommandError.deviceBusy {
+                    lastError = RazerCommandError.deviceBusy
+                    if attempt < DeviceDescriptor.maxCommandRetries {
+                        transport.sleep(milliseconds: UInt64(50 * attempt))
+                    }
+                } catch {
+                    throw error
+                }
             }
-        }
 
-        throw lastError ?? RazerCommandError.deviceBusy
+            throw lastError ?? RazerCommandError.deviceBusy
+        }
     }
 
     public func probeScrollMode() throws -> CommandSendResult {
-        try sendAllowingUnsupported(.getScrollMode())
+        try withLifecycleBoundary {
+            try sendAllowingUnsupported(.getScrollMode())
+        }
     }
 
     public func probeScrollAcceleration() throws -> CommandSendResult {
-        try sendAllowingUnsupported(.getScrollAcceleration())
+        try withLifecycleBoundary {
+            try sendAllowingUnsupported(.getScrollAcceleration())
+        }
     }
 
     public func probeScrollSmartReel() throws -> CommandSendResult {
-        try sendAllowingUnsupported(.getScrollSmartReel())
+        try withLifecycleBoundary {
+            try sendAllowingUnsupported(.getScrollSmartReel())
+        }
     }
 
-    public func setScrollMode(_ mode: ScrollWheelMode) -> CommandSendResult {
-        (try? sendAllowingUnsupported(.setScrollMode(mode))) ?? .notSupported
+    public func setScrollMode(_ mode: ScrollWheelMode) throws -> CommandSendResult {
+        try withLifecycleBoundary {
+            try sendAllowingUnsupported(.setScrollMode(mode))
+        }
     }
 
-    public func setScrollAcceleration(_ enabled: Bool) -> CommandSendResult {
-        (try? sendAllowingUnsupported(.setScrollAcceleration(enabled))) ?? .notSupported
+    public func setScrollAcceleration(_ enabled: Bool) throws -> CommandSendResult {
+        try withLifecycleBoundary {
+            try sendAllowingUnsupported(.setScrollAcceleration(enabled))
+        }
     }
 
-    public func setScrollSmartReel(_ enabled: Bool) -> CommandSendResult {
-        (try? sendAllowingUnsupported(.setScrollSmartReel(enabled))) ?? .notSupported
+    public func setScrollSmartReel(_ enabled: Bool) throws -> CommandSendResult {
+        try withLifecycleBoundary {
+            try sendAllowingUnsupported(.setScrollSmartReel(enabled))
+        }
     }
 
     public func readWheelHardwareState() throws -> HardwareWheelSettings {
-        var settings = HardwareWheelSettings()
-        switch try probeScrollMode() {
-        case let .success(report):
-            settings.scrollMode = report.decodeScrollMode()
-        case .notSupported:
-            break
+        try withLifecycleBoundary {
+            var settings = HardwareWheelSettings()
+            switch try probeScrollMode() {
+            case let .success(report):
+                settings.scrollMode = report.decodeScrollMode()
+            case .notSupported:
+                break
+            }
+            switch try probeScrollAcceleration() {
+            case let .success(report):
+                settings.accelerationEnabled = report.decodeBoolArgument()
+            case .notSupported:
+                break
+            }
+            switch try probeScrollSmartReel() {
+            case let .success(report):
+                settings.smartReelEnabled = report.decodeBoolArgument()
+            case .notSupported:
+                break
+            }
+            return settings
         }
-        switch try probeScrollAcceleration() {
-        case let .success(report):
-            settings.accelerationEnabled = report.decodeBoolArgument()
-        case .notSupported:
-            break
+    }
+
+    public struct WheelHardwareReadback: Equatable, Sendable {
+        public var settings: HardwareWheelSettings
+        public var errors: [String]
+
+        public init(settings: HardwareWheelSettings = .init(), errors: [String] = []) {
+            self.settings = settings
+            self.errors = errors
         }
-        switch try probeScrollSmartReel() {
-        case let .success(report):
-            settings.smartReelEnabled = report.decodeBoolArgument()
-        case .notSupported:
-            break
+    }
+
+    public func readWheelHardwareState(capability: WheelHardwareCapability) -> WheelHardwareReadback {
+        withLifecycleBoundary {
+            var settings = HardwareWheelSettings()
+            var errors: [String] = []
+
+            if capability.scrollMode == .supported {
+                do {
+                    switch try probeScrollMode() {
+                    case let .success(report):
+                        settings.scrollMode = report.decodeScrollMode()
+                    case .notSupported:
+                        break
+                    }
+                } catch {
+                    errors.append("scroll mode readback: \(error.localizedDescription)")
+                }
+            }
+
+            if capability.acceleration == .supported {
+                do {
+                    switch try probeScrollAcceleration() {
+                    case let .success(report):
+                        settings.accelerationEnabled = report.decodeBoolArgument()
+                    case .notSupported:
+                        break
+                    }
+                } catch {
+                    errors.append("acceleration readback: \(error.localizedDescription)")
+                }
+            }
+
+            if capability.smartReel == .supported {
+                do {
+                    switch try probeScrollSmartReel() {
+                    case let .success(report):
+                        settings.smartReelEnabled = report.decodeBoolArgument()
+                    case .notSupported:
+                        break
+                    }
+                } catch {
+                    errors.append("smart reel readback: \(error.localizedDescription)")
+                }
+            }
+
+            return WheelHardwareReadback(settings: settings, errors: errors)
         }
-        return settings
     }
 
     private func performRoundTripAllowingUnsupported(_ request: RazerReport) throws -> CommandSendResult {
         let payload = request.bytes
-
-        let setResult = IOHIDDeviceSetReport(
-            device,
-            kIOHIDReportTypeFeature,
-            reportID,
-            payload,
-            payload.count
+        try transport.setFeatureReport(payload)
+        let initialWait = min(
+            DeviceDescriptor.responseWaitMilliseconds,
+            DeviceDescriptor.responseDeadlineMilliseconds
         )
+        transport.sleep(milliseconds: initialWait)
+        var elapsedMilliseconds = initialWait
 
-        guard setResult == kIOReturnSuccess else {
-            throw mapTransportError(setResult, phase: "set")
+        while true {
+            let response = try transport.getFeatureReport(length: RazerReport.length)
+            guard response.count == RazerReport.length else {
+                throw RazerCommandError.invalidResponse(
+                    "Expected \(RazerReport.length) bytes, got \(response.count)."
+                )
+            }
+
+            let report = try RazerReport(bytes: response)
+            do {
+                return try RazerResponseValidator.validate(
+                    response: report,
+                    for: request,
+                    allowingUnsupported: true
+                )
+            } catch let RazerCommandError.blockedDeviceAccess(details) {
+                guard elapsedMilliseconds < DeviceDescriptor.responseDeadlineMilliseconds else {
+                    throw RazerCommandError.blockedDeviceAccess(details)
+                }
+                let pollWait = min(
+                    DeviceDescriptor.responsePollIntervalMilliseconds,
+                    DeviceDescriptor.responseDeadlineMilliseconds - elapsedMilliseconds
+                )
+                transport.sleep(milliseconds: pollWait)
+                elapsedMilliseconds += pollWait
+            }
         }
-
-        usleep(useconds_t(DeviceDescriptor.responseWaitMilliseconds * 1000))
-
-        var response = [UInt8](repeating: 0, count: RazerReport.length)
-        var responseLength = response.count
-
-        let getResult = IOHIDDeviceGetReport(
-            device,
-            kIOHIDReportTypeFeature,
-            reportID,
-            &response,
-            &responseLength
-        )
-
-        guard getResult == kIOReturnSuccess else {
-            throw mapTransportError(getResult, phase: "get")
-        }
-
-        guard responseLength == RazerReport.length else {
-            throw RazerCommandError.invalidResponse("Expected \(RazerReport.length) bytes, got \(responseLength).")
-        }
-
-        let report = try RazerReport(bytes: response)
-        return try validateResponseAllowingUnsupported(report, for: request)
     }
 
     private func performRoundTrip(_ request: RazerReport) throws -> RazerReport {
@@ -264,59 +479,9 @@ public final class RazerCommandClient {
         }
     }
 
-    private func validateResponseAllowingUnsupported(_ response: RazerReport, for request: RazerReport) throws -> CommandSendResult {
-        let expectedCRC = RazerReport.calculateCRC(for: response.bytes)
-        guard response.crc == expectedCRC else {
-            throw RazerCommandError.invalidResponse("CRC mismatch.")
-        }
-
-        switch response.responseStatus {
-        case .successful:
-            return .success(response)
-        case .busy:
-            throw RazerCommandError.deviceBusy
-        case .notSupported:
-            return .notSupported
-        case .timeout:
-            throw RazerCommandError.timeout
-        case .failure:
-            throw RazerCommandError.invalidResponse("Command failed.")
-        case .newCommand, .none:
-            if response.status == 0x00 && response.commandClass == request.commandClass {
-                throw RazerCommandError.blockedDeviceAccess("status 0x00 — no acknowledgement")
-            }
-            throw RazerCommandError.invalidResponse("status 0x\(String(response.status, radix: 16))")
-        }
-    }
-
-    private func validateResponse(_ response: RazerReport, for request: RazerReport) throws -> RazerReport {
-        switch try validateResponseAllowingUnsupported(response, for: request) {
-        case let .success(report):
-            return report
-        case .notSupported:
-            throw RazerCommandError.unsupportedCommand
-        }
-    }
-
-    private func mapOpenError(_ result: IOReturn) -> RazerCommandError {
-        switch result {
-        case kIOReturnNotPermitted, kIOReturnNotPrivileged:
-            return .permissionDenied("open result \(result)")
-        case kIOReturnExclusiveAccess:
-            return .blockedDeviceAccess("device already seized")
-        default:
-            return .transport("open result \(result)")
-        }
-    }
-
-    private func mapTransportError(_ result: IOReturn, phase: String) -> RazerCommandError {
-        switch result {
-        case kIOReturnNotPermitted, kIOReturnNotPrivileged:
-            return .permissionDenied("\(phase) result \(result)")
-        case kIOReturnExclusiveAccess:
-            return .blockedDeviceAccess("\(phase) result \(result)")
-        default:
-            return .transport("\(phase) result \(result)")
-        }
+    private func withLifecycleBoundary<T>(_ operation: () throws -> T) rethrows -> T {
+        lifecycleLock.lock()
+        defer { lifecycleLock.unlock() }
+        return try operation()
     }
 }

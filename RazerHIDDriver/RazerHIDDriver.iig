@@ -1,0 +1,23 @@
+// Copyright © 2026. Task 8 spike: exclusive HID ownership for 1532:00B8 (passthrough only).
+#ifndef RazerHIDDriver_h
+#define RazerHIDDriver_h
+
+#include <HIDDriverKit/IOUserHIDEventService.iig>
+
+/// Pure passthrough spike: inherit report handling from IOUserHIDEventService.
+/// Do not override handleReport/handleStop until remapping or logging is required.
+class RazerHIDDriver: public IOUserHIDEventService
+{
+public:
+    virtual bool init() override;
+
+    virtual void free() override;
+
+    virtual kern_return_t Start(IOService * provider) override;
+
+    virtual kern_return_t Stop(IOService * provider) override;
+
+    virtual bool handleStart(IOService * provider) override;
+};
+
+#endif /* RazerHIDDriver_h */

@@ -1,4 +1,5 @@
 import SwiftUI
+import AppKit
 import RazerCore
 
 struct SettingsView: View {
@@ -9,6 +10,9 @@ struct SettingsView: View {
             header
             if let warning = model.warningMessage {
                 warningBanner(warning)
+            }
+            if let warning = model.persistenceWarning {
+                persistenceWarningBanner(warning)
             }
             if let warning = model.mappingWarning {
                 warningBanner(warning)
@@ -31,18 +35,50 @@ struct SettingsView: View {
     }
 
     private var header: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: 8) {
             Text(DeviceDescriptor.productName)
                 .font(.title2.bold())
-            HStack(spacing: 12) {
-                Text(model.isConnected ? "Connected • Battery \(model.batteryPercent)%" : model.statusMessage)
-                if model.remapperRunning {
-                    Text(model.remapperPaused ? "Remapper paused" : "Remapper active")
-                        .foregroundStyle(model.remapperPaused ? .orange : .green)
-                }
+            Text(model.isConnected ? "Connected • Battery \(model.batteryPercent)%" : model.statusMessage)
+                .foregroundStyle(.secondary)
+                .font(.callout)
+            remapperStatusRow
+        }
+    }
+
+    private var remapperStatusRow: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(model.remapperStatus.title)
+                    .font(.callout.weight(.semibold))
+                    .foregroundStyle(remapperStatusColor)
+                Text(model.remapperStatus.detail)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            .foregroundStyle(.secondary)
-            .font(.callout)
+            Spacer(minLength: 8)
+            if let action = model.remapperStatus.recoveryAction {
+                Button(action.buttonTitle) {
+                    model.performRemapperRecoveryAction(action)
+                }
+                .buttonStyle(.bordered)
+            }
+        }
+        .padding(10)
+        .background(remapperStatusColor.opacity(0.10))
+        .clipShape(RoundedRectangle(cornerRadius: 8))
+    }
+
+    private var remapperStatusColor: Color {
+        switch model.remapperStatus {
+        case .active:
+            return .green
+        case .paused, .recovering, .awaitingConsent, .circuitOpen:
+            return .orange
+        case .missingPermission, .failed:
+            return .red
+        case .disabled:
+            return .secondary
         }
     }
 
@@ -64,6 +100,44 @@ struct SettingsView: View {
         .background(Color.orange.opacity(0.12))
         .clipShape(RoundedRectangle(cornerRadius: 8))
     }
+
+    private func persistenceWarningBanner(_ text: String) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(text)
+                .font(.callout)
+                .foregroundStyle(.orange)
+            HStack {
+                if let url = model.quarantinedProfileURL {
+                    Button("Reveal File") {
+                        model.revealInFinder(url)
+                    }
+                }
+                if model.allowsCorruptSourceRecoveryActions {
+                    Button("Retry Quarantine") {
+                        model.retryQuarantineCorruptProfiles()
+                    }
+                    Button("Discard Corrupt File and Start Fresh", role: .destructive) {
+                        model.confirmDiscardCorruptFile = true
+                    }
+                } else {
+                    Button("Dismiss") {
+                        model.dismissPersistenceWarning()
+                    }
+                }
+            }
+        }
+        .padding(10)
+        .background(Color.orange.opacity(0.12))
+        .clipShape(RoundedRectangle(cornerRadius: 8))
+        .alert("Discard corrupt profile file?", isPresented: $model.confirmDiscardCorruptFile) {
+            Button("Cancel", role: .cancel) {}
+            Button("Discard Permanently", role: .destructive) {
+                model.discardCorruptFileAndStartFresh()
+            }
+        } message: {
+            Text("This permanently deletes the only remaining corrupt profile file. Recovery from that file will become impossible.")
+        }
+    }
 }
 
 // MARK: - Profile tab
@@ -77,7 +151,19 @@ private struct ProfileTab: View {
                 GroupBox("Profile") {
                     VStack(alignment: .leading, spacing: 8) {
                         if let profile = model.selectedProfile {
-                            TextField("Name", text: binding(for: profile, keyPath: \.name))
+                            TextField("Name", text: Binding(
+                                get: { model.profileDraft?.name ?? profile.name },
+                                set: { newValue in
+                                    guard var draft = model.profileDraft else { return }
+                                    draft.name = newValue
+                                    model.updateDraft(draft)
+                                }
+                            ))
+                            if let error = model.profileDraft?.nameError {
+                                Text(error)
+                                    .font(.caption)
+                                    .foregroundStyle(.orange)
+                            }
                         }
 
                         Picker("Active profile", selection: Binding(
@@ -95,6 +181,7 @@ private struct ProfileTab: View {
 
                         HStack {
                             Button("Add Profile") { model.addProfile() }
+                                .disabled(!model.bundle.canAddProfile)
                             Button("Delete Profile") { model.deleteSelectedProfile() }
                                 .disabled(model.bundle.profiles.count <= 1)
                         }
@@ -102,85 +189,180 @@ private struct ProfileTab: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
 
-                if let profile = model.selectedProfile {
-                    dpiSection(profile: profile)
-                    pollingSection(profile: profile)
-                    behaviorSection(profile: profile)
+                if let profile = model.selectedProfile, let draft = model.profileDraft {
+                    dpiSection(profile: profile, draft: draft)
+                    pollingSection(profile: profile, draft: draft)
+                    behaviorSection(profile: profile, draft: draft)
+                }
+
+                if case let .failed(message) = model.persistenceStatus {
+                    Text("Could not save profiles: \(message)")
+                        .font(.callout)
+                        .foregroundStyle(.orange)
                 }
 
                 HStack {
-                    Button("Apply Now") { model.applySelectedProfile() }
+                    Button("Apply Now") { model.applySelectedProfile(reason: .explicitApply) }
                         .keyboardShortcut(.defaultAction)
+                        .disabled(!(model.profileDraft?.isValid ?? false))
                     Button("Refresh") { model.refreshDeviceState() }
                     Button("Reset Controls") { model.resetSelectedProfileControls() }
+                }
+                if model.hardwareChangesPending {
+                    Text("Hardware changes pending")
+                        .font(.caption)
+                        .foregroundStyle(.orange)
                 }
             }
         }
     }
 
-    private func dpiSection(profile: MouseProfile) -> some View {
-        GroupBox("DPI Stages") {
+    private func dpiSection(profile: MouseProfile, draft: ProfileDraft) -> some View {
+        GroupBox("DPI Stages (hardware)") {
             VStack(alignment: .leading, spacing: 8) {
+                Text("DPI stages are written to the connected Razer mouse.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
                 Stepper(
-                    "Active stage: \(profile.activeStage)",
-                    value: binding(for: profile, keyPath: \.activeStage),
-                    in: 1...max(profile.dpiStages.count, 1)
+                    "Active stage: \(draft.activeStage)",
+                    value: draftBinding(draft, keyPath: \.activeStage),
+                    in: 1...max(draft.stageTexts.count, 1)
                 )
+                if let error = draft.activeStageError {
+                    Text(error)
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                }
 
-                ForEach(profile.dpiStages.indices, id: \.self) { index in
+                ForEach(draft.stageTexts.indices, id: \.self) { index in
                     HStack {
                         Text("Stage \(index + 1)")
                         Spacer()
-                        TextField("DPI", value: stageBinding(profile: profile, index: index), format: .number)
-                            .frame(width: 90)
+                        TextField(
+                            "DPI",
+                            text: Binding(
+                                get: { draft.stageTexts[index] },
+                                set: { newValue in
+                                    var updated = draft
+                                    updated.stageTexts[index] = newValue
+                                    model.updateDraft(updated)
+                                }
+                            )
+                        )
+                        .frame(width: 90)
+                    }
+                    if let error = draft.stageErrors[index] {
+                        Text(error)
+                            .font(.caption)
+                            .foregroundStyle(.orange)
                     }
                 }
 
                 HStack {
                     Button("Add Stage") {
-                        var updated = profile
-                        guard updated.dpiStages.count < DeviceDescriptor.maxDPIStages else { return }
-                        updated.dpiStages.append(updated.dpiStages.last ?? 800)
-                        model.updateProfile(updated)
+                        var updated = draft
+                        guard updated.stageTexts.count < DeviceDescriptor.maxDPIStages else { return }
+                        updated.stageTexts.append(updated.stageTexts.last ?? "800")
+                        model.updateDraft(updated)
                     }
-                    .disabled(profile.dpiStages.count >= DeviceDescriptor.maxDPIStages)
+                    .disabled(draft.stageTexts.count >= DeviceDescriptor.maxDPIStages)
 
                     Button("Remove Stage") {
-                        var updated = profile
-                        guard updated.dpiStages.count > 1 else { return }
-                        updated.dpiStages.removeLast()
-                        updated.activeStage = min(updated.activeStage, updated.dpiStages.count)
-                        model.updateProfile(updated)
+                        var updated = draft
+                        guard updated.stageTexts.count > 1 else { return }
+                        updated.stageTexts.removeLast()
+                        updated.activeStage = min(updated.activeStage, updated.stageTexts.count)
+                        model.updateDraft(updated)
                     }
-                    .disabled(profile.dpiStages.count <= 1)
+                    .disabled(draft.stageTexts.count <= 1)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 
-    private func pollingSection(profile: MouseProfile) -> some View {
-        GroupBox("Polling Rate") {
-            Picker("Hz", selection: binding(for: profile, keyPath: \.pollingRateHz)) {
-                ForEach(DeviceDescriptor.supportedPollingRates, id: \.self) { rate in
-                    Text("\(rate) Hz").tag(rate)
+    private func pollingSection(profile: MouseProfile, draft: ProfileDraft) -> some View {
+        GroupBox("Polling Rate (hardware)") {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Polling rate is a device firmware setting for the connected Razer mouse.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Picker("Hz", selection: draftBinding(draft, keyPath: \.pollingRateHz)) {
+                    ForEach(DeviceDescriptor.supportedPollingRates, id: \.self) { rate in
+                        Text("\(rate) Hz").tag(rate)
+                    }
+                }
+                .pickerStyle(.segmented)
+                if let error = draft.pollingError {
+                    Text(error)
+                        .font(.caption)
+                        .foregroundStyle(.orange)
                 }
             }
-            .pickerStyle(.segmented)
         }
     }
 
-    private func behaviorSection(profile: MouseProfile) -> some View {
+    private func behaviorSection(profile: MouseProfile, draft: ProfileDraft) -> some View {
         GroupBox("Behavior") {
-            Toggle("Auto-reapply profile on launch/reconnect", isOn: binding(for: profile, keyPath: \.autoReapplyEnabled))
-            Toggle("Enable software remapper", isOn: binding(for: profile, keyPath: \.remapperEnabled))
-            Toggle("Launch at login", isOn: Binding(
-                get: { model.launchAtLogin },
-                set: { model.setLaunchAtLogin($0) }
-            ))
-            Text("Emergency pause: ⌃⌥⌘R")
-                .font(.caption)
-                .foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 8) {
+                Toggle("Auto-reapply profile on launch/reconnect", isOn: draftBinding(draft, keyPath: \.autoReapplyEnabled))
+                Toggle(
+                    "Enable software remapper",
+                    isOn: Binding(
+                        get: { draft.remapperEnabled },
+                        set: { model.setRemapperEnabled($0, on: draft) }
+                    )
+                )
+                .disabled(!model.permissions.remapperReady && !draft.remapperEnabled)
+                Text("Software remapping affects every mouse and trackpad in this login session.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                if draft.remapperEnabled && !model.remapperArmed {
+                    Text("Remapper preference is on, but this process is not armed yet.")
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                }
+                if !model.permissions.remapperReady {
+                    Text("Required: \(model.permissions.summary)")
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                    HStack {
+                        if !model.permissions.inputMonitoringGranted {
+                            Button("Open Input Monitoring") { model.openInputMonitoringSettings() }
+                        }
+                        if !model.permissions.accessibilityGranted {
+                            Button("Open Accessibility") { model.openAccessibilitySettings() }
+                        }
+                    }
+                }
+                Toggle("Launch at login", isOn: Binding(
+                    get: { model.launchAtLogin },
+                    set: { model.setLaunchAtLogin($0) }
+                ))
+                Text("Emergency pause: ⌃⌥⌘R")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .alert(
+            "Enable software remapper?",
+            isPresented: Binding(
+                get: { model.confirmArmRemapper },
+                set: { newValue in
+                    if !newValue { model.cancelArmRemapperConfirmation() }
+                    else { model.confirmArmRemapper = true }
+                }
+            )
+        ) {
+            Button("Arm Remapper", role: .none) {
+                model.armRemapperForSession()
+            }
+            Button("Cancel", role: .cancel) {
+                model.cancelArmRemapperConfirmation()
+            }
+        } message: {
+            Text("Software remapping affects every mouse and trackpad in this login session.")
         }
     }
 
@@ -198,16 +380,13 @@ private struct ProfileTab: View {
         )
     }
 
-    private func stageBinding(profile: MouseProfile, index: Int) -> Binding<Int> {
+    private func draftBinding<T>(_ draft: ProfileDraft, keyPath: WritableKeyPath<ProfileDraft, T>) -> Binding<T> {
         Binding(
-            get: {
-                model.bundle.profiles.first(where: { $0.id == profile.id })?.dpiStages[index]
-                    ?? profile.dpiStages[index]
-            },
+            get: { draft[keyPath: keyPath] },
             set: { newValue in
-                var updated = profile
-                updated.dpiStages[index] = newValue
-                model.updateProfile(updated)
+                var updated = draft
+                updated[keyPath: keyPath] = newValue
+                model.updateDraft(updated)
             }
         )
     }
@@ -217,18 +396,18 @@ private struct ProfileTab: View {
 
 private struct ButtonsTab: View {
     @ObservedObject var model: AppModel
-    @State private var openAppPath = ""
     @State private var openURLString = "https://"
+    @State private var urlTargetControl: PhysicalControl = .leftClick
 
     var body: some View {
         ScrollView {
             if let profile = model.selectedProfile {
                 VStack(alignment: .leading, spacing: 12) {
-                    Text("Map physical controls to actions. Software remapping requires Input Monitoring and Accessibility.")
+                    Text("Map physical controls to software actions. These remaps are session-wide: they apply to every pointing device while the remapper is active, not only the connected Razer mouse. Requires Input Monitoring and Accessibility.")
                         .font(.callout)
                         .foregroundStyle(.secondary)
 
-                    Table(PhysicalControl.allCases) {
+                    Table(PhysicalControl.assignableControls) {
                         TableColumn("Control") { control in
                             Text(control.displayName)
                         }
@@ -243,8 +422,34 @@ private struct ButtonsTab: View {
                             .font(.caption)
                             .foregroundStyle(.secondary)
                         if let control = model.shortcutCaptureControl {
-                            Text("Capturing for \(control.displayName)… press a key combination.")
+                            Text("Capturing for \(control.displayName)… press a key combination (Esc to cancel).")
                                 .foregroundStyle(.blue)
+                        }
+                    }
+
+                    GroupBox("Open URL action") {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("Choose a control, enter an http(s) URL, then click Set URL.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            Picker("Target control", selection: $urlTargetControl) {
+                                ForEach(PhysicalControl.assignableControls, id: \.self) { control in
+                                    Text(control.displayName).tag(control)
+                                }
+                            }
+                            TextField("https://example.com", text: $openURLString)
+                                .textFieldStyle(.roundedBorder)
+                            HStack {
+                                Button("Set URL on selected control") {
+                                    assignOpenURL(control: urlTargetControl, profile: profile)
+                                }
+                                .disabled(ButtonActionValidator.validateOpenURL(openURLString) != nil)
+                                if let error = ButtonActionValidator.validateOpenURL(openURLString) {
+                                    Text(urlValidationMessage(error))
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
                         }
                     }
                 }
@@ -255,7 +460,7 @@ private struct ButtonsTab: View {
 
     @ViewBuilder
     private func actionPicker(control: PhysicalControl, profile: MouseProfile) -> some View {
-        let current = profile.buttonMappings[control] ?? .passthrough
+        let current = InputRemapperEngine.resolvedButtonAction(for: control, in: profile.buttonMappings)
         Menu(current.displayName) {
             Button("Default (passthrough)") { setAction(.passthrough, control: control, profile: profile) }
             Button("Disabled") { setAction(.disabled, control: control, profile: profile) }
@@ -267,9 +472,6 @@ private struct ButtonsTab: View {
             }
             Divider()
             Button("Keyboard Shortcut…") {
-                model.shortcutCaptureControl = control
-            }
-            Button("Capture Shortcut") {
                 model.shortcutCaptureControl = control
             }
             Divider()
@@ -287,15 +489,28 @@ private struct ButtonsTab: View {
                     setAction(.openApp(url.path), control: control, profile: profile)
                 }
             }
-            Button("Open URL…") {
-                setAction(.openURL(openURLString), control: control, profile: profile)
-            }
+        }
+    }
+
+    private func assignOpenURL(control: PhysicalControl, profile: MouseProfile) {
+        guard let normalized = ButtonActionValidator.normalizedOpenURL(openURLString) else { return }
+        setAction(.openURL(normalized), control: control, profile: profile)
+    }
+
+    private func urlValidationMessage(_ error: ButtonActionValidator.ValidationError) -> String {
+        switch error {
+        case .empty: return "Enter a URL."
+        case .invalidScheme: return "Use an http:// or https:// URL with a host."
+        case .missingHost: return "URL must include a host."
         }
     }
 
     private func setAction(_ action: ButtonAction, control: PhysicalControl, profile: MouseProfile) {
         var updated = profile
         updated.buttonMappings[control] = action
+        if control == .wheelClick {
+            updated.buttonMappings.removeValue(forKey: .middleClick)
+        }
         model.updateProfile(updated)
     }
 }
@@ -314,10 +529,17 @@ private struct ShortcutCaptureMonitor: View {
                 }
                 guard let control else { return }
                 monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+                    if event.keyCode == 53 {
+                        model.shortcutCaptureControl = nil
+                        return nil
+                    }
                     let flags = UInt64(event.modifierFlags.intersection([.command, .option, .control, .shift]).rawValue)
                     let shortcut = KeyboardShortcut(keyCode: UInt16(event.keyCode), modifierFlags: flags)
                     if var profile = model.selectedProfile {
                         profile.buttonMappings[control] = .keyboardShortcut(shortcut)
+                        if control == .wheelClick {
+                            profile.buttonMappings.removeValue(forKey: .middleClick)
+                        }
                         model.updateProfile(profile)
                     }
                     model.shortcutCaptureControl = nil
@@ -327,7 +549,9 @@ private struct ShortcutCaptureMonitor: View {
             .onDisappear {
                 if let monitor {
                     NSEvent.removeMonitor(monitor)
+                    self.monitor = nil
                 }
+                model.shortcutCaptureControl = nil
             }
     }
 }
@@ -343,6 +567,9 @@ private struct WheelTab: View {
                 VStack(alignment: .leading, spacing: 16) {
                     GroupBox("Hardware Wheel (device firmware)") {
                         VStack(alignment: .leading, spacing: 8) {
+                            Text("These settings talk to the connected Razer mouse over HID feature reports.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
                             capabilityRow("Scroll mode", model.wheelCapability.scrollMode)
                             capabilityRow("Acceleration", model.wheelCapability.acceleration)
                             capabilityRow("Smart reel", model.wheelCapability.smartReel)
@@ -367,6 +594,9 @@ private struct WheelTab: View {
 
                     GroupBox("Software Scroll Tuning") {
                         VStack(alignment: .leading, spacing: 8) {
+                            Text("Software scroll tuning uses the session event tap and affects all mice/trackpads while remapping is enabled.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
                             Picker("Direction", selection: softwareBinding(profile, keyPath: \.scrollDirection)) {
                                 ForEach(ScrollDirection.allCases, id: \.self) { direction in
                                     Text(direction.displayName).tag(direction)
@@ -491,6 +721,62 @@ private struct DiagnosticsTab: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
 
+                GroupBox("Quarantined profiles") {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("Previously unreadable profile files for this device. Restore re-validates the file and replaces the current profiles only if it is fully safe.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        if model.quarantinedArtifacts.isEmpty {
+                            Text("No quarantine artifacts.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        } else {
+                            ForEach(model.quarantinedArtifacts, id: \.path) { url in
+                                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                                    Text(url.lastPathComponent)
+                                        .font(.system(.caption, design: .monospaced))
+                                        .lineLimit(2)
+                                    Spacer(minLength: 8)
+                                    Button("Restore") {
+                                        model.restoreQuarantinedProfile(from: url)
+                                    }
+                                    Button("Reveal in Finder") {
+                                        model.revealInFinder(url)
+                                    }
+                                }
+                            }
+                        }
+                        Button("Refresh List") {
+                            model.refreshQuarantineList()
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+
+                if SystemExtensionManager.isDriverEmbedded {
+                    GroupBox("DriverKit spike") {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text(model.driverStatusMessage)
+                            Text("State: \(model.driverActivationState.displayName)")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            if let error = model.driverLastError {
+                                Text(error)
+                                    .font(.caption)
+                                    .foregroundStyle(.orange)
+                            }
+                            Text("Physical acceptance checklist: docs/testing/driverkit-spike.md")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                            HStack {
+                                Button("Activate Driver") { model.activateDriverExtension() }
+                                Button("Deactivate Driver") { model.deactivateDriverExtension() }
+                            }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                }
+
                 GroupBox("Feature report probe") {
                     VStack(alignment: .leading, spacing: 8) {
                         Text(model.wheelProbeSummary)
@@ -500,29 +786,53 @@ private struct DiagnosticsTab: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
 
-                GroupBox("Input capture (opt-in, not saved)") {
+                GroupBox("Input capture (opt-in, memory-only)") {
                     VStack(alignment: .leading, spacing: 8) {
                         Toggle("Capture session", isOn: Binding(
                             get: { model.diagnosticsCaptureEnabled },
                             set: { model.setDiagnosticsCaptureEnabled($0) }
                         ))
-                        Text("Shows raw button/scroll events and detected control names. Nothing is written to disk.")
+                        Text("Bounded in-memory log of event type, button number, wheel axes, control, synthetic marker, and remap disposition. Nothing is written to disk. Keyboard characters are not captured.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
 
-                        if !model.captureSession.entries.isEmpty {
-                            List(model.captureSession.entries.reversed()) { entry in
+                        HStack {
+                            Text("\(model.captureEntries.count) entries")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            Spacer()
+                            Button("Clear") { model.clearDiagnosticsCapture() }
+                                .disabled(model.captureEntries.isEmpty)
+                        }
+
+                        if !model.captureEntries.isEmpty {
+                            List(model.captureEntries.reversed()) { entry in
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(entry.summary)
                                         .font(.system(.caption, design: .monospaced))
-                                    if let control = entry.control {
-                                        Text(control.displayName)
-                                            .font(.caption2)
+                                    HStack(spacing: 8) {
+                                        Text(entry.eventType)
+                                        Text(entry.disposition.displayName)
+                                        if entry.isSynthetic {
+                                            Text("synthetic")
+                                        }
+                                        if let button = entry.buttonNumber {
+                                            Text("btn \(button)")
+                                        }
+                                        if let control = entry.control {
+                                            Text(control.displayName)
+                                        }
+                                    }
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                                    if let axes = entry.wheelAxes {
+                                        Text(axes.summary)
+                                            .font(.system(.caption2, design: .monospaced))
                                             .foregroundStyle(.secondary)
                                     }
                                 }
                             }
-                            .frame(minHeight: 180)
+                            .frame(minHeight: 220)
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -531,6 +841,7 @@ private struct DiagnosticsTab: View {
         }
         .onAppear {
             model.refreshPermissions()
+            model.refreshQuarantineList()
             model.probeWheelHardware()
         }
     }

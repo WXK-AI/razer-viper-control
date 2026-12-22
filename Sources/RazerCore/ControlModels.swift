@@ -30,7 +30,13 @@ public enum PhysicalControl: String, Codable, CaseIterable, Sendable, Hashable, 
     }
 
     public static func defaultButtonMappings() -> [PhysicalControl: ButtonAction] {
-        Dictionary(uniqueKeysWithValues: allCases.map { ($0, .passthrough) })
+        Dictionary(uniqueKeysWithValues: assignableControls.map { ($0, .passthrough) })
+    }
+
+    /// Controls shown in the Buttons UI. `.middleClick` is omitted because it shares
+    /// physical button 2 with `.wheelClick`; legacy `.middleClick` mappings still resolve.
+    public static var assignableControls: [PhysicalControl] {
+        allCases.filter { $0 != .middleClick }
     }
 }
 
@@ -98,29 +104,10 @@ public struct KeyboardShortcut: Codable, Equatable, Sendable, Hashable {
 
     public var displayName: String {
         var parts: [String] = []
-        let flags = modifierFlags
-        if flags & 0x0004_0000 != 0 { parts.append("⌃") }
-        if flags & 0x0008_0000 != 0 { parts.append("⌥") }
-        if flags & 0x0010_0000 != 0 { parts.append("⇧") }
-        if flags & 0x0010_0000 != 0 && flags & 0x0004_0000 != 0 { /* shift already */ }
-        if flags & 0x0001_0000 != 0 || flags & 0x001C_0000 != 0 && flags & 0x0004_0000 != 0 {
-            if flags & 0x0010_0000 == 0 && flags & 0x0008_0000 == 0 && flags & 0x0004_0000 != 0 {
-                // control only handled above
-            }
-        }
-        if flags & 0x0010_0000 != 0 { /* shift */ }
-        if flags & 0x0001_0000 != 0 { parts.append("⌘") }
-        if flags & 0x0004_0000 != 0 && !parts.contains("⌃") { parts.append("⌃") }
-        if flags & 0x0008_0000 != 0 && !parts.contains("⌥") { parts.append("⌥") }
-        if flags & 0x0010_0000 != 0 && !parts.contains("⇧") { parts.append("⇧") }
-        if flags & 0x0001_0000 != 0 && !parts.contains("⌘") { parts.append("⌘") }
-
-        // Simpler rebuild
-        parts = []
         if modifierFlags & 0x0004_0000 != 0 { parts.append("⌃") }
         if modifierFlags & 0x0008_0000 != 0 { parts.append("⌥") }
-        if modifierFlags & 0x0010_0000 != 0 { parts.append("⇧") }
-        if modifierFlags & 0x0001_0000 != 0 { parts.append("⌘") }
+        if modifierFlags & 0x0002_0000 != 0 { parts.append("⇧") }
+        if modifierFlags & 0x0010_0000 != 0 { parts.append("⌘") }
         parts.append(KeyCodeNames.name(for: keyCode))
         return parts.joined()
     }
@@ -219,6 +206,15 @@ public enum HorizontalScrollModifier: String, Codable, CaseIterable, Sendable {
 }
 
 public struct SoftwareWheelSettings: Codable, Equatable, Sendable {
+    private enum CodingKeys: String, CodingKey {
+        case scrollDirection, verticalSpeedMultiplier, horizontalScrollModifier
+        case wheelUpAction, wheelDownAction
+    }
+
+    public static let minimumSpeedMultiplier: Double = 0.25
+    public static let maximumSpeedMultiplier: Double = 3.0
+    public static let defaultSpeedMultiplier: Double = 1.0
+
     public var scrollDirection: ScrollDirection
     public var verticalSpeedMultiplier: Double
     public var horizontalScrollModifier: HorizontalScrollModifier
@@ -227,19 +223,39 @@ public struct SoftwareWheelSettings: Codable, Equatable, Sendable {
 
     public init(
         scrollDirection: ScrollDirection = .normal,
-        verticalSpeedMultiplier: Double = 1.0,
+        verticalSpeedMultiplier: Double = defaultSpeedMultiplier,
         horizontalScrollModifier: HorizontalScrollModifier = .shift,
         wheelUpAction: ButtonAction? = nil,
         wheelDownAction: ButtonAction? = nil
     ) {
         self.scrollDirection = scrollDirection
-        self.verticalSpeedMultiplier = verticalSpeedMultiplier
+        self.verticalSpeedMultiplier = Self.sanitizedSpeedMultiplier(verticalSpeedMultiplier)
         self.horizontalScrollModifier = horizontalScrollModifier
         self.wheelUpAction = wheelUpAction
         self.wheelDownAction = wheelDownAction
     }
 
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        scrollDirection = try container.decodeIfPresent(ScrollDirection.self, forKey: .scrollDirection) ?? .normal
+        let rawMultiplier = try container.decodeIfPresent(Double.self, forKey: .verticalSpeedMultiplier)
+            ?? Self.defaultSpeedMultiplier
+        verticalSpeedMultiplier = Self.sanitizedSpeedMultiplier(rawMultiplier)
+        horizontalScrollModifier = try container.decodeIfPresent(
+            HorizontalScrollModifier.self,
+            forKey: .horizontalScrollModifier
+        ) ?? .shift
+        wheelUpAction = try container.decodeIfPresent(ButtonAction.self, forKey: .wheelUpAction)
+        wheelDownAction = try container.decodeIfPresent(ButtonAction.self, forKey: .wheelDownAction)
+    }
+
     public static let `default` = SoftwareWheelSettings()
+
+    /// Clamps finite multipliers into the supported range; non-finite values become the default.
+    public static func sanitizedSpeedMultiplier(_ raw: Double) -> Double {
+        guard raw.isFinite else { return defaultSpeedMultiplier }
+        return min(max(raw, minimumSpeedMultiplier), maximumSpeedMultiplier)
+    }
 }
 
 public struct WheelSettings: Codable, Equatable, Sendable {
@@ -265,7 +281,7 @@ public enum CapabilityResult: Equatable, Sendable {
         switch self {
         case .supported: return "Supported"
         case .notSupported: return "Not supported on this device"
-        case .unknown: return "Unknown"
+        case .unknown: return "Unknown (probe error)"
         }
     }
 }
@@ -289,12 +305,12 @@ public struct WheelHardwareCapability: Equatable, Sendable {
 // MARK: - Validation
 
 public enum ButtonMappingWarning: Equatable, Sendable {
-    case bothPrimaryClicksDisabledOrRemapped
+    case primaryClickUnavailable
 
     public var message: String {
         switch self {
-        case .bothPrimaryClicksDisabledOrRemapped:
-            return "Both primary clicks are disabled or remapped. You may lose normal clicking until you pause the remapper or use the emergency shortcut (⌃⌥⌘R)."
+        case .primaryClickUnavailable:
+            return "A primary click is unavailable. Keep at least one left-click and one right-click action, or use the emergency shortcut (⌃⌥⌘R) to pause the remapper."
         }
     }
 }
@@ -302,18 +318,25 @@ public enum ButtonMappingWarning: Equatable, Sendable {
 public enum ProfileMappingValidator {
     public static func warnings(for profile: MouseProfile) -> [ButtonMappingWarning] {
         var warnings: [ButtonMappingWarning] = []
-        let left = profile.buttonMappings[.leftClick] ?? .passthrough
-        let right = profile.buttonMappings[.rightClick] ?? .passthrough
-        if !isPrimaryClickSafe(left), !isPrimaryClickSafe(right) {
-            warnings.append(.bothPrimaryClicksDisabledOrRemapped)
+        let mappings = profile.buttonMappings
+        let hasLeftClick = PhysicalControl.allCases.contains { control in
+            emits(.left, from: control, action: mappings[control] ?? .passthrough)
+        }
+        let hasRightClick = PhysicalControl.allCases.contains { control in
+            emits(.right, from: control, action: mappings[control] ?? .passthrough)
+        }
+        if !hasLeftClick || !hasRightClick {
+            warnings.append(.primaryClickUnavailable)
         }
         return warnings
     }
 
-    private static func isPrimaryClickSafe(_ action: ButtonAction) -> Bool {
+    private static func emits(_ target: MouseButtonTarget, from control: PhysicalControl, action: ButtonAction) -> Bool {
         switch action {
-        case .passthrough, .mouseButton(.left), .mouseButton(.right):
-            return true
+        case .passthrough:
+            return (control == .leftClick && target == .left) || (control == .rightClick && target == .right)
+        case let .mouseButton(mappedTarget):
+            return mappedTarget == target
         default:
             return false
         }
