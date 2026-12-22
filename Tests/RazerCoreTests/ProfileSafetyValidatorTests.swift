@@ -46,6 +46,8 @@ final class ProfileSafetyValidatorTests: XCTestCase {
 
         let maximumProfiles = (0..<ProfileSafetyLimits.maximumProfiles).map { _ in profile(name: String(repeating: "a", count: 256)) }
         XCTAssertNoThrow(try ProfileSafetyValidator.validateAndRepair(ProfileBundle(profiles: maximumProfiles)))
+        XCTAssertFalse(ProfileBundle(profiles: maximumProfiles).canAddProfile)
+        XCTAssertTrue(ProfileBundle(profiles: Array(maximumProfiles.dropLast())).canAddProfile)
     }
 
     func testDuplicateIDAndDanglingSelection() throws {

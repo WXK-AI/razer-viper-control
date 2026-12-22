@@ -33,6 +33,13 @@ enum DriverActivationState: String, Equatable {
 final class SystemExtensionManager: NSObject, ObservableObject {
     static let driverBundleIdentifier = "com.razermenubar.RazerViperHIDDriver"
 
+    /// Normal builds ship without the extension, so activation could only fail there.
+    static let isDriverEmbedded: Bool = {
+        let directory = Bundle.main.bundleURL.appendingPathComponent("Contents/Library/SystemExtensions")
+        let contents = try? FileManager.default.contentsOfDirectory(atPath: directory.path)
+        return contents?.contains { $0.hasSuffix(".dext") } ?? false
+    }()
+
     @Published private(set) var state: DriverActivationState = .unknown
     @Published private(set) var statusMessage: String = "Driver status has not been queried yet."
     @Published private(set) var lastErrorDescription: String?

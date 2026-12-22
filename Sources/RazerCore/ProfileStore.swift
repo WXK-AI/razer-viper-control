@@ -103,6 +103,11 @@ public struct ProfileBundle: Codable, Equatable, Sendable {
     public var selectedProfileID: UUID?
     public var profiles: [MouseProfile]
 
+    /// `false` once another profile would make the store refuse to save the bundle.
+    public var canAddProfile: Bool {
+        profiles.count < ProfileSafetyLimits.maximumProfiles
+    }
+
     public init(
         selectedProfileID: UUID? = nil,
         profiles: [MouseProfile] = [],

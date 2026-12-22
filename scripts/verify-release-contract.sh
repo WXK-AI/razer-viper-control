@@ -215,7 +215,7 @@ fi
 if missing_notary_output="$(
   env -u NOTARY_KEYCHAIN_PROFILE -u DEVELOPER_ID \
     bash "$SIGN_RELEASE_SCRIPT" 2>&1
-)" && printf '%s\n' "$missing_notary_output" | grep -q 'NOTARY_KEYCHAIN_PROFILE'; then
+)" && grep -q 'NOTARY_KEYCHAIN_PROFILE' <<<"$missing_notary_output"; then
   pass "sign-release exits safely with setup guidance when notarization credentials are absent"
 else
   fail "sign-release must exit before build/sign work when NOTARY_KEYCHAIN_PROFILE is absent"
@@ -225,6 +225,23 @@ if grep -Eq 'spctl[[:space:]]+--assess' "$SIGN_RELEASE_SCRIPT"; then
   pass "sign-release performs post-staple Gatekeeper assessment (spctl --assess)"
 else
   fail "sign-release must contain spctl --assess after stapling"
+fi
+
+# The dollar expressions are intentionally literal: this contract inspects script source text.
+# shellcheck disable=SC2016
+app_staple_line="$(grep -Fn 'xcrun stapler staple "$APP"' "$SIGN_RELEASE_SCRIPT" | head -n 1 | cut -d: -f1 || true)"
+# shellcheck disable=SC2016
+dmg_package_line="$(grep -Fn 'DMG_NOTARIZED_APP=1 bash "$ROOT/scripts/package-dmg.sh"' "$SIGN_RELEASE_SCRIPT" | head -n 1 | cut -d: -f1 || true)"
+if [ -n "$app_staple_line" ] && [ -n "$dmg_package_line" ] && [ "$app_staple_line" -lt "$dmg_package_line" ]; then
+  pass "sign-release staples the app before copying it into the DMG"
+else
+  fail "sign-release must staple the app before packaging the DMG"
+fi
+
+if grep -Eq 'DMG_NOTARIZED_APP' "$RELEASE_WORKFLOW" "$ROOT/scripts/ci-release-build.sh"; then
+  fail "unnotarized release automation must not set DMG_NOTARIZED_APP"
+else
+  pass "unnotarized release automation keeps the DMG marker"
 fi
 
 # 10) package-dmg path safety self-test
@@ -386,6 +403,12 @@ if [ "$ci_checkout_count" -gt 0 ] && [ "$ci_non_persisting_checkout_count" -eq "
   pass "ci workflow disables credential persistence for every checkout"
 else
   fail "ci workflow must set persist-credentials: false for every checkout"
+fi
+
+if grep -Eq 'bash scripts/xcode-build\.sh' "$CI_WORKFLOW"; then
+  pass "ci workflow builds the menu bar app"
+else
+  fail "ci workflow must build the menu bar app with scripts/xcode-build.sh"
 fi
 
 if [ "$failures" -ne 0 ]; then
