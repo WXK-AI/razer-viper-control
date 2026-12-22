@@ -55,3 +55,9 @@ If `project.yml` changes, regenerate and build the Xcode project with:
 ```bash
 make xcode
 ```
+
+### Linux agents
+
+This project only builds on macOS. `RazerCore` imports Apple frameworks (`IOKit.hid`, `AppKit`, `CoreGraphics`) without platform guards, so on Linux `swift build` and `swift test` fail with `no such module 'IOKit.hid'`. That is expected, not a broken environment.
+
+From Linux, `bash scripts/verify-release-contract.sh` still works. Push a branch and open a pull request to get build, test and launch evidence from the macOS jobs in `.github/workflows/ci.yml` before calling a change verified.

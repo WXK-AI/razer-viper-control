@@ -253,7 +253,7 @@ jobs:
             ## Unnotarized test build
 
             **Not** Developer ID signed and **not** notarized by Apple.
-            macOS Gatekeeper may block first launch — right-click → Open, or System Settings → Privacy & Security → Open Anyway.
+            macOS Gatekeeper may block first launch — System Settings → Privacy & Security → Open Anyway (on macOS 13 and 14, right-click → Open also works).
 
             ### Files
             - `RazerMenuBarApp-macOS.dmg` / `.zip`
